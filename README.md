@@ -169,4 +169,4 @@ tauri-poc/
 
 ## License
 
-MIT
+MIT. The pixel fonts in it, [Silkscreen](./tauri-poc/src/silkscreen-OFL.txt) and [Galmuri](./tauri-poc/src/galmuri-OFL.txt), are under the SIL Open Font License.

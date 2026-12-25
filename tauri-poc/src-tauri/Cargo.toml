@@ -1,6 +1,6 @@
 [package]
 name = "tauri-poc"
-version = "0.2.0"
+version = "0.2.1"
 description = "Desktop widget for Claude and Codex usage limits"
 authors = ["lumatic2"]
 edition = "2021"

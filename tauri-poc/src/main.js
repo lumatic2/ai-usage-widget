@@ -263,9 +263,10 @@ function setSmallTextSizes() {
   const root = document.documentElement.style;
   const zoom = Number(root.zoom || 1) * devicePixelRatio;
   for (const [name, size] of [['--text-small', 12], ['--text-tiny', 10]]) {
-    const onScreen = size * zoom;
-    const isLegible = onScreen <= 9.4 || onScreen >= 11.6;
-    root.setProperty(name, `${(isLegible ? onScreen : onScreen < 10.5 ? 9 : 12) / zoom}px`);
+    let onScreen = size * zoom;
+    if (onScreen > 9.4 && onScreen < 11.6) onScreen = onScreen < 10.5 ? 9 : 12;
+    root.setProperty(name, `${onScreen / zoom}px`);
+    root.setProperty(`${name}-korean`, onScreen < 11 ? '"Korean 9px"' : '"Korean"');
   }
 }
 

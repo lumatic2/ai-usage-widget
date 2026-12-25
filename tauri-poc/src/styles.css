@@ -12,6 +12,22 @@
   src: url("./silkscreen-700.woff2") format("woff2");
 }
 
+/* Silkscreen has no Korean, these two have nothing else (SIL OFL, see galmuri-OFL.txt).
+   This one is as heavy, and sharp at 12px. */
+@font-face {
+  font-family: "Korean";
+  font-weight: 400 700;
+  src: url("./galmuri11-bold-korean.woff2") format("woff2");
+}
+
+/* At 9px its strokes run together. This one is lighter, and sharp at 10px. */
+@font-face {
+  font-family: "Korean 9px";
+  font-weight: 400 700;
+  src: url("./galmuri9-korean.woff2") format("woff2");
+  size-adjust: 111.12%;
+}
+
 :root {
   color-scheme: dark;
   --line: #20242e;
@@ -22,7 +38,9 @@
   --hot: #ff8475;
   /* Set by setSmallTextSizes() in main.js. */
   --text-small: 12px;
+  --text-small-korean: "Korean";
   --text-tiny: 9px;
+  --text-tiny-korean: "Korean 9px";
 }
 
 * {
@@ -38,7 +56,7 @@ body {
   margin: 0;
   overflow: hidden;
   background: transparent;
-  font-family: "Silkscreen", Consolas, monospace;
+  font-family: "Silkscreen", var(--text-small-korean), Consolas, monospace;
 }
 
 /* The window takes its height from this one, see fitWindow() in main.js. */
@@ -304,7 +322,7 @@ body {
 .stack--gemini .bar-value { min-width: 56px; height: 26px; font-size: 14px; }
 .stack--gemini .bar-progress { left: 8px; right: 8px; bottom: 5px; height: 5px; }
 .stack--gemini .reset-tag { min-height: 14px; min-width: 96px; right: 12px; bottom: -10px; padding: 0 6px; }
-.stack--gemini .reset-tag-text { font-size: var(--text-tiny); }
+.stack--gemini .reset-tag-text { font-size: var(--text-tiny); font-family: "Silkscreen", var(--text-tiny-korean), monospace; }
 
 .no-quota {
   margin-left: 15px;
@@ -423,7 +441,12 @@ body {
   color: #b8b1ac;
 }
 
+/* The margin keeps everything else out of its row. */
 .pc-waiting {
+  flex: none;
+  width: max-content;
+  max-width: 100%;
+  margin-right: 100%;
   font-size: var(--text-small);
   line-height: 15px;
   color: #ffb86c;
@@ -536,12 +559,12 @@ body {
   border-radius: 6px;
   padding: 18px 18px 14px;
   color: var(--text);
-  font: 11px/1.45 Consolas, "Segoe UI", sans-serif;
+  font: 11px/1.45 Consolas, "Malgun Gothic", sans-serif;
 }
 
 .first-run-title {
   margin: 0 0 8px;
-  font: 700 13px/1.45 "Silkscreen", monospace;
+  font: 700 13px/1.45 "Silkscreen", var(--text-small-korean), monospace;
   letter-spacing: 0.5px;
 }
 
@@ -582,7 +605,7 @@ body {
 }
 
 .first-run-btn {
-  font-family: "Silkscreen", monospace;
+  font-family: "Silkscreen", var(--text-small-korean), monospace;
   font-size: var(--text-small);
   letter-spacing: 0.5px;
   padding: 7px 14px;
