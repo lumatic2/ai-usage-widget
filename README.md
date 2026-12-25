@@ -163,7 +163,7 @@ The widget doesn't measure the PC itself. If a program of yours keeps `%USERPROF
 - This repository does **not** contain your tokens or auth files
 - The app reads the login files of Claude Code, Codex and, if you switch it on, Gemini at runtime. It sends each login only to the company it belongs to, and keeps no copy
 - The only credential it writes is a renewed Codex login, back to the file it came from
-- No analytics, no account of its own, no server of ours
+- No analytics, no account of its own, no server of ours. [Privacy](PRIVACY.md) lists everything it reads, sends and keeps
 - TLS uses `rustls` with the Windows native trust store (compatible with corporate CAs)
 - Anyone with local machine access can read the same auth files — same trust boundary as Claude Code / Codex CLI themselves
 
