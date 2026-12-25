@@ -55,6 +55,31 @@ pub(crate) fn http_client() -> &'static reqwest::Client {
     CLIENT.get_or_init(reqwest::Client::new)
 }
 
+/// Why a request brought no numbers. The page has the words for it in both languages.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase", tag = "kind", content = "detail")]
+pub(crate) enum Failure {
+    /// Minutes until the next try.
+    RateLimited(u64),
+    TimedOut,
+    Offline,
+    /// What the server answered instead: an HTTP status.
+    Status(u16),
+    Other(String),
+}
+
+impl From<reqwest::Error> for Failure {
+    fn from(error: reqwest::Error) -> Failure {
+        if error.is_timeout() {
+            Failure::TimedOut
+        } else if error.is_connect() {
+            Failure::Offline
+        } else {
+            Failure::Other(error.to_string())
+        }
+    }
+}
+
 // ---- State shapes (camelCase to match the renderer) ----
 
 #[derive(Serialize, Deserialize, Clone, Default, Debug)]
@@ -86,7 +111,7 @@ struct ClaudeState {
     needs_login: bool,
     primary: WindowSlice,
     secondary: WindowSlice,
-    error: Option<String>,
+    error: Option<Failure>,
     is_cached: bool,
     /// Age of a cached reading.
     age_seconds: Option<u64>,
@@ -101,7 +126,7 @@ struct CodexState {
     needs_login: bool,
     primary: WindowSlice,
     secondary: WindowSlice,
-    error: Option<String>,
+    error: Option<Failure>,
     is_cached: bool,
     /// Age of a cached reading.
     age_seconds: Option<u64>,
@@ -122,11 +147,9 @@ struct WidgetState {
 #[serde(rename_all = "camelCase")]
 struct GeminiState {
     is_configured: bool,
-    cloud_available: bool,
-    plan_type: Option<String>,
-    quotas: Vec<gemini::GeminiQuotaEntry>,
-    cloud_error: Option<String>,
     needs_login: bool,
+    quotas: Vec<gemini::GeminiQuotaEntry>,
+    error: Option<Failure>,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -441,8 +464,7 @@ async fn fetch_codex_panel(
         settings.fetch_retries,
     )
     .await;
-    let error = result.as_ref().err().map(|e| e.to_string());
-    let mut panel = CodexState { is_configured: true, error, ..CodexState::default() };
+    let mut panel = CodexState { is_configured: true, ..CodexState::default() };
     let usage = match result {
         Ok(usage) => {
             store_cache(&state.last_codex_good, &key, usage.clone());
@@ -450,14 +472,14 @@ async fn fetch_codex_panel(
         }
         Err(codex::CodexError::NotConfigured) => {
             panel.is_configured = false;
-            panel.error = None;
             None
         }
         Err(codex::CodexError::SessionExpired) => {
             panel.needs_login = true;
             None
         }
-        Err(codex::CodexError::Other(_)) => {
+        Err(codex::CodexError::Failed(failure)) => {
+            panel.error = Some(failure);
             let last = read_cache(&state.last_codex_good, &key)
                 .map(|(usage, age)| {
                     let primary = usage.primary.aged(age);
@@ -500,7 +522,7 @@ async fn fetch_claude_panel(
     let mut panel = ClaudeState {
         is_configured: true,
         account_label: accounts.claude_label(),
-        error: error.as_ref().map(|e| e.to_string()),
+        error: error.as_ref().and_then(claude::ClaudeError::failure),
         ..ClaudeState::default()
     };
     match error {
@@ -527,29 +549,16 @@ async fn fetch_claude_panel(
 }
 
 fn build_gemini_state(
-    cloud_result: Result<gemini::GeminiQuotaResponse, gemini::GeminiError>,
+    quotas: Result<Vec<gemini::GeminiQuotaEntry>, gemini::GeminiError>,
 ) -> GeminiState {
-    let (cloud_available, plan_type, quotas, cloud_error, needs_login) = match cloud_result {
-        Ok(resp) => (true, resp.plan_type, resp.quotas, None, false),
-        Err(gemini::GeminiError::NotConfigured) => (false, None, Vec::new(), None, false),
-        Err(gemini::GeminiError::SessionExpired) => (
-            false,
-            None,
-            Vec::new(),
-            Some("Gemini session expired — run `gemini` CLI to refresh".into()),
-            true,
-        ),
-        Err(gemini::GeminiError::Other(msg)) => (false, None, Vec::new(), Some(msg), false),
-    };
-
-    GeminiState {
-        is_configured: cloud_available,
-        cloud_available,
-        plan_type,
-        quotas,
-        cloud_error,
-        needs_login,
+    let mut panel = GeminiState { is_configured: true, ..GeminiState::default() };
+    match quotas {
+        Ok(quotas) => panel.quotas = quotas,
+        Err(gemini::GeminiError::NotConfigured) => panel.is_configured = false,
+        Err(gemini::GeminiError::SessionExpired) => panel.needs_login = true,
+        Err(gemini::GeminiError::Failed(failure)) => panel.error = Some(failure),
     }
+    panel
 }
 
 /// Whether Windows starts the widget at logon. That can be switched off, and on
@@ -783,6 +792,12 @@ async fn get_pc(app: tauri::AppHandle) -> Option<pc::Pc> {
     read_pc(&app)
 }
 
+/// Without it there is no choice of Claude accounts.
+#[tauri::command]
+async fn has_orca() -> bool {
+    orca::is_installed()
+}
+
 #[tauri::command]
 async fn get_settings(state: tauri::State<'_, AppState>) -> Result<PublicSettings, String> {
     state.settings.lock().map(|s| s.clone()).map_err(|e| e.to_string())
@@ -841,6 +856,7 @@ async fn accept_consent(
         (previous, guard.clone())
     };
     save_to_disk(&state.settings_path, &snapshot);
+    sync_autostart(&app, snapshot.open_on_startup);
     window::fit_width(&app, &previous, &snapshot);
     refresh_in_background(&app, false);
     Ok(publish_settings(&app, snapshot))
@@ -898,7 +914,8 @@ pub fn run() {
             let claude_cache = ClaudeCache::load(settings_path.with_file_name("claude-usage.json"));
 
             window::restore(app.handle(), &loaded);
-            sync_autostart(app.handle(), loaded.open_on_startup);
+            // Nothing is registered for someone who hasn't agreed to the widget.
+            sync_autostart(app.handle(), loaded.consent_accepted && loaded.open_on_startup);
 
             app.manage(AppState {
                 settings: Mutex::new(loaded),
@@ -994,6 +1011,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_initial_state,
             get_pc,
+            has_orca,
             get_settings,
             update_settings,
             accept_consent,
@@ -1028,6 +1046,13 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "99");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn failures_come_as_the_page_expects_them() {
+        let json = |failure| serde_json::to_value::<Failure>(failure).unwrap();
+        assert_eq!(json(Failure::RateLimited(23)), serde_json::json!({ "kind": "rateLimited", "detail": 23 }));
+        assert_eq!(json(Failure::TimedOut), serde_json::json!({ "kind": "timedOut" }));
     }
 
     #[test]

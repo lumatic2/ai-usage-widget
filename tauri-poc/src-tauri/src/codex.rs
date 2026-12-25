@@ -1,30 +1,18 @@
 use serde::Deserialize;
-use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::WindowSlice;
+use crate::{Failure, WindowSlice};
 
 #[derive(Debug, Clone)]
 pub enum CodexError {
     NotConfigured,
     SessionExpired,
-    Other(String),
+    Failed(Failure),
 }
 
-impl fmt::Display for CodexError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            CodexError::NotConfigured => {
-                write!(f, "Codex not configured. Run `codex` CLI to sign in.")
-            }
-            CodexError::SessionExpired => write!(
-                f,
-                "Codex session expired. Run `codex` CLI to sign in again."
-            ),
-            CodexError::Other(s) => write!(f, "{s}"),
-        }
-    }
+fn failed(what: impl Into<String>) -> CodexError {
+    CodexError::Failed(Failure::Other(what.into()))
 }
 
 const CHATGPT_USAGE_URL: &str = "https://chatgpt.com/backend-api/wham/usage";
@@ -69,9 +57,8 @@ fn load_auth(home: &Path) -> Result<AuthFile, CodexError> {
     if !path.exists() {
         return Err(CodexError::NotConfigured);
     }
-    let raw = std::fs::read_to_string(&path).map_err(|e| CodexError::Other(e.to_string()))?;
-    serde_json::from_str(&raw)
-        .map_err(|e| CodexError::Other(format!("auth.json parse error: {e}")))
+    let raw = std::fs::read_to_string(&path).map_err(|e| failed(format!("auth.json: {e}")))?;
+    serde_json::from_str(&raw).map_err(|e| failed(format!("auth.json: {e}")))
 }
 
 /// (account id, access token) signed in at `home`; the id survives token
@@ -212,7 +199,7 @@ async fn send_with_retries(
             req = req.header("ChatGPT-Account-Id", account_id);
         }
 
-        let (retryable, message) = match req.send().await {
+        let (retryable, failure) = match req.send().await {
             Ok(resp) => {
                 let code = resp.status().as_u16();
                 if code == 401 && !renewed && !refresh_token.is_empty() {
@@ -227,17 +214,16 @@ async fn send_with_retries(
                     return resp
                         .json::<serde_json::Value>()
                         .await
-                        .map_err(|e| CodexError::Other(format!("Codex usage parse error: {e}")));
+                        .map_err(|e| failed(format!("Codex usage: {e}")));
                 }
-                (code >= 500, format!("Codex usage request failed: {code}"))
+                (code >= 500, Failure::Status(code))
             }
-            Err(err) if err.is_timeout() => {
-                (true, "Usage request timed out. Please try again.".to_string())
+            Err(e) => {
+                (e.is_timeout() || e.is_connect() || e.is_request() || e.is_body(), e.into())
             }
-            Err(err) => (err.is_connect() || err.is_request() || err.is_body(), err.to_string()),
         };
         if !retryable || attempt >= max_retries {
-            return Err(CodexError::Other(message));
+            return Err(CodexError::Failed(failure));
         }
         sleep_backoff(attempt).await;
         attempt += 1;
@@ -282,21 +268,21 @@ async fn renew_token(
         .form(&form)
         .send()
         .await
-        .map_err(|e| CodexError::Other(format!("token refresh failed: {e}")))?;
+        .map_err(|e| CodexError::Failed(e.into()))?;
     match resp.status().as_u16() {
         200..=299 => {}
         400 | 401 | 403 => return Err(CodexError::SessionExpired),
-        code => return Err(CodexError::Other(format!("token refresh failed: {code}"))),
+        code => return Err(CodexError::Failed(Failure::Status(code))),
     }
     let body: RefreshResponse = resp
         .json()
         .await
-        .map_err(|e| CodexError::Other(format!("token refresh parse: {e}")))?;
+        .map_err(|e| failed(format!("token refresh: {e}")))?;
     let new_access = body
         .access_token
         .clone()
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| CodexError::Other("token refresh: empty access_token".into()))?;
+        .ok_or_else(|| failed("token refresh: no access_token"))?;
     let _ = persist_tokens(&home.join("auth.json"), refresh_token, body);
     Ok(new_access)
 }

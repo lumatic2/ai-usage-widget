@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::orca::ClaudeAccount;
-use crate::WindowSlice;
+use crate::{Failure, WindowSlice};
 
 const USAGE_URL: &str = "https://api.anthropic.com/api/oauth/usage";
 const OAUTH_BETA: &str = "oauth-2025-04-20";
@@ -56,18 +56,16 @@ pub enum ClaudeError {
     SessionExpired,
     /// Refused with 429; the server asked to wait this long (0 if it didn't say).
     RateLimited(Duration),
-    Other(String),
+    Failed(Failure),
 }
 
-impl std::fmt::Display for ClaudeError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl ClaudeError {
+    /// `None`: it is about the login.
+    pub fn failure(&self) -> Option<Failure> {
         match self {
-            ClaudeError::NotConfigured => write!(f, "Claude credentials not found"),
-            ClaudeError::SessionExpired => write!(f, "Claude Code login expired"),
-            ClaudeError::RateLimited(wait) => {
-                write!(f, "Rate limited, next try in {}m", wait.as_secs().div_ceil(60))
-            }
-            ClaudeError::Other(s) => write!(f, "{s}"),
+            ClaudeError::NotConfigured | ClaudeError::SessionExpired => None,
+            ClaudeError::RateLimited(wait) => Some(Failure::RateLimited(wait.as_secs().div_ceil(60))),
+            ClaudeError::Failed(failure) => Some(failure.clone()),
         }
     }
 }
@@ -117,6 +115,11 @@ pub struct Login {
     account_info: PathBuf,
 }
 
+fn capitalized(word: &str) -> String {
+    let mut letters = word.chars();
+    letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default()
+}
+
 fn non_empty(s: Option<String>) -> Option<String> {
     s.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
 }
@@ -154,7 +157,7 @@ impl Login {
             let is_ultra = account.organization_rate_limit_tier.as_deref() == Some("default_claude_max_20x");
             non_empty(account.plan_display_name).or_else(|| is_ultra.then(|| "Ultra".into()))
         });
-        name.or_else(|| self.subscription_type.clone())
+        name.or_else(|| self.subscription_type.as_deref().map(capitalized))
     }
 
     /// Email and plan, as shown on the panel.
@@ -309,8 +312,8 @@ async fn fetch_json(
     timeout_ms: u64,
     max_retries: u32,
 ) -> Result<serde_json::Value, ClaudeError> {
-    let mut last_other: Option<ClaudeError> = None;
-    for attempt in 0..=max_retries {
+    let mut attempt = 0;
+    loop {
         let req = crate::http_client()
             .get(USAGE_URL)
             .timeout(request_timeout(timeout_ms))
@@ -318,57 +321,34 @@ async fn fetch_json(
             .header("anthropic-beta", OAUTH_BETA)
             .header("Accept", "application/json")
             .header("User-Agent", crate::USER_AGENT);
-        let send_result = req.send().await;
-        let resp = match send_result {
-            Ok(r) => r,
-            Err(e) => {
-                let retryable = e.is_timeout() || e.is_connect() || e.is_request() || e.is_body();
-                let msg = if e.is_timeout() {
-                    "Claude usage request timed out.".to_string()
-                } else {
-                    e.to_string()
-                };
-                if retryable && attempt < max_retries {
-                    sleep_backoff(attempt).await;
-                    last_other = Some(ClaudeError::Other(msg));
-                    continue;
+        let (retryable, failure) = match req.send().await {
+            Ok(resp) => {
+                let status = resp.status();
+                let code = status.as_u16();
+                if code == 429 {
+                    return Err(ClaudeError::RateLimited(retry_after(resp.headers())));
                 }
-                return Err(ClaudeError::Other(msg));
+                let body = resp.text().await.map_err(|e| ClaudeError::Failed(e.into()))?;
+                let payload: Option<serde_json::Value> = serde_json::from_str(&body).ok();
+                if is_login_rejected(code, payload.as_ref()) {
+                    return Err(ClaudeError::SessionExpired);
+                }
+                if status.is_success() {
+                    let unreadable = Failure::Other("Claude usage: unreadable answer".into());
+                    return payload.ok_or(ClaudeError::Failed(unreadable));
+                }
+                (code >= 500, Failure::Status(code))
+            }
+            Err(e) => {
+                (e.is_timeout() || e.is_connect() || e.is_request() || e.is_body(), e.into())
             }
         };
-        let status = resp.status();
-        if status.as_u16() == 429 {
-            return Err(ClaudeError::RateLimited(retry_after(resp.headers())));
+        if !retryable || attempt >= max_retries {
+            return Err(ClaudeError::Failed(failure));
         }
-        let body_text = match resp.text().await {
-            Ok(t) => t,
-            Err(e) => return Err(ClaudeError::Other(e.to_string())),
-        };
-        let payload: Option<serde_json::Value> = if body_text.is_empty() {
-            None
-        } else {
-            serde_json::from_str(&body_text).ok()
-        };
-        if is_login_rejected(status.as_u16(), payload.as_ref()) {
-            return Err(ClaudeError::SessionExpired);
-        }
-        if !status.is_success() {
-            let code = status.as_u16();
-            let retryable = code >= 500;
-            if retryable && attempt < max_retries {
-                sleep_backoff(attempt).await;
-                last_other = Some(ClaudeError::Other(format!(
-                    "Claude usage request failed: {code}"
-                )));
-                continue;
-            }
-            return Err(ClaudeError::Other(format!(
-                "Claude usage request failed: {code}"
-            )));
-        }
-        return payload.ok_or_else(|| ClaudeError::Other("Claude usage response was empty".into()));
+        sleep_backoff(attempt).await;
+        attempt += 1;
     }
-    Err(last_other.unwrap_or_else(|| ClaudeError::Other("Claude usage request failed".into())))
 }
 
 fn retry_after(headers: &reqwest::header::HeaderMap) -> Duration {
@@ -454,7 +434,7 @@ mod tests {
 
         let b = resolve_login_in(&root, Some(&account("b"))).unwrap();
         assert_eq!(b.account_key(), "org-b/user-managed-b");
-        assert_eq!(b.label().as_deref(), Some("b@example.com · max"));
+        assert_eq!(b.label().as_deref(), Some("b@example.com · Max"));
         assert!(b.is_expired());
         std::fs::remove_dir_all(&root).unwrap();
     }
@@ -477,11 +457,11 @@ mod tests {
         account["planDisplayName"] = serde_json::Value::Null;
         assert_eq!(label(&account), "a@example.com · Ultra");
         account["organizationRateLimitTier"] = "default_claude_max_5x".into();
-        assert_eq!(label(&account), "a@example.com · max");
+        assert_eq!(label(&account), "a@example.com · Max");
         // Another account was signed in when it was saved.
         account["planDisplayName"] = "Pro".into();
         account["organizationUuid"] = "org-b".into();
-        assert_eq!(label(&account), "a@example.com · max");
+        assert_eq!(label(&account), "a@example.com · Max");
         std::fs::remove_dir_all(&root).unwrap();
     }
 

@@ -84,16 +84,23 @@ const modelIcon = (label) => MODEL_ICONS.find((model) => label.toLowerCase().inc
 
 const isInPlan = (limit) => Number.isFinite(limit?.usedPercent) || Number.isFinite(limit?.resetAfterSeconds);
 
+// What to do about a missing or expired login of `program`.
+function loginNotes(state, program) {
+  if (state.isConfigured && !state.needsLogin) return undefined;
+  return [t(state.isConfigured ? 'login.expired' : 'login.missing'), t('login.run', program)];
+}
+
 // The 5-hour and the weekly limit. Some plans have only one of them; without any
-// reading both stand there empty. `notes`: why there is none.
+// reading both stand there empty. `notes`: why there is none, one for each bar.
 function mainLimits(panel, state, colors, { notes, isOld } = {}) {
   const isEmpty = notes || (!isInPlan(state.primary) && !isInPlan(state.secondary));
+  const untold = [...notes ?? []];
   return [
     { part: `${panel}FiveHour`, icon: '5h', label: '5-HOUR', limit: state.primary },
     { part: `${panel}Weekly`, icon: 'week', label: 'WEEKLY', limit: state.secondary }
   ].flatMap(({ part, icon, label, limit }, i) => {
     if (!isShown(part) || (!isEmpty && !isInPlan(limit))) return [];
-    return limitBar({ color: colors[i], icon, label, isOld, note: notes?.[i], used: limit?.usedPercent, resetIn: limit?.resetAfterSeconds });
+    return limitBar({ color: colors[i], icon, label, isOld, note: untold.shift(), used: limit?.usedPercent, resetIn: limit?.resetAfterSeconds });
   });
 }
 
@@ -107,28 +114,32 @@ function renderHeader(panel, { account, ageSeconds, error }) {
   age.hidden = !Number.isFinite(ageSeconds);
   if (!age.hidden) {
     age.firstElementChild.textContent = t('age', duration(Math.max(60, ageSeconds)));
-    age.title = error ?? '';
+    age.title = error ? describe(error) : '';
   }
 }
 
-// An error stays until it is dismissed. Numbers don't make it another one: "next try
-// in 4m" is the same news as "in 5m".
-function renderError(panel, error) {
+// `error` as the app reports it: { kind: 'rateLimited', detail: 23 }.
+const describe = ({ kind, detail }) => t(`error.${kind}`, kind === 'rateLimited' ? duration(detail * 60) : detail);
+
+// Below the bars: why there are no numbers, with the notes for bars that are switched
+// off. An error stays until it is dismissed; "next try in 4m" is the same one as "in 5m".
+function renderError(panel, { error, isCached }, notes, bars) {
+  const untold = notes?.slice(bars.length) ?? [];
+  const kind = untold.length ? 'login' : isCached ? '' : error?.kind ?? '';
+  const text = untold.length ? untold.join(' · ') : kind && describe(error);
   const banner = panel.querySelector('.error-banner');
-  const key = String(error ?? '').replace(/\d+/g, '#');
-  if (!key) delete banner.dataset.dismissed;
-  banner.dataset.key = key;
-  banner.hidden = !key || banner.dataset.dismissed === key;
-  banner.querySelector('.error-text').textContent = error ?? '';
-  banner.title = error ?? '';
+  if (!kind) delete banner.dataset.dismissed;
+  banner.dataset.kind = kind;
+  banner.hidden = !kind || banner.dataset.dismissed === kind;
+  banner.querySelector('.error-text').textContent = text;
+  banner.title = text;
 }
 
 function renderClaude(claude) {
   const panel = byId('claudePanel');
-  const isOff = !claude.isConfigured || claude.needsLogin;
-  const notes = isOff ? [t(claude.isConfigured ? 'claude.expired' : 'claude.notSignedIn'), t('claude.runCli')] : undefined;
+  const notes = loginNotes(claude, 'Claude Code');
   renderHeader(panel, { account: claude.accountLabel, ageSeconds: claude.isCached ? claude.ageSeconds : null, error: claude.error });
-  const models = isOff || !isShown('claudeModels') ? [] : claude.scoped;
+  const models = notes || !isShown('claudeModels') ? [] : claude.scoped;
   const bars = [
     ...mainLimits('claude', claude, ['purple', 'teal'], { notes, isOld: claude.isCached }),
     ...models.map((model) => limitBar({
@@ -141,17 +152,17 @@ function renderClaude(claude) {
     }))
   ];
   panel.querySelector('.stack').replaceChildren(...bars);
-  renderError(panel, isOff || claude.isCached ? null : claude.error);
+  renderError(panel, claude, notes, bars);
 }
 
 function renderCodex(codex) {
   const panel = byId('codexPanel');
-  const isOff = !codex.isConfigured || codex.needsLogin;
   const plan = codex.plan ? ` · ${codex.plan}` : '';
-  const notes = isOff ? [t(codex.isConfigured ? 'codex.expired' : 'codex.notConfigured'), t('codex.runCli')] : undefined;
+  const notes = loginNotes(codex, 'Codex CLI');
   renderHeader(panel, { account: codex.accountEmail && codex.accountEmail + plan, ageSeconds: codex.isCached ? codex.ageSeconds : null, error: codex.error });
-  panel.querySelector('.stack').replaceChildren(...mainLimits('codex', codex, ['gold', 'green'], { notes, isOld: codex.isCached }));
-  renderError(panel, codex.isCached ? null : codex.error);
+  const bars = mainLimits('codex', codex, ['gold', 'green'], { notes, isOld: codex.isCached });
+  panel.querySelector('.stack').replaceChildren(...bars);
+  renderError(panel, codex, notes, bars);
 }
 
 function renderGemini(gemini) {
@@ -163,8 +174,8 @@ function renderGemini(gemini) {
     resetIn: quota.resetAt ? (new Date(quota.resetAt) - limitsSince) / 1000 : null
   }));
   const none = element('div', 'tag');
-  none.append(element('span', '', t(gemini.cloudError ? 'gemini.failed' : 'gemini.none')));
-  none.title = gemini.cloudError ?? '';
+  none.title = loginNotes(gemini, 'Gemini CLI')?.join(' · ') ?? (gemini.error ? describe(gemini.error) : t('gemini.none'));
+  none.append(element('span', '', none.title));
   byId('geminiPanel').querySelector('.stack').replaceChildren(...(bars.length ? bars : [none]));
 }
 
@@ -297,7 +308,7 @@ byId('hideButton').addEventListener('click', () => invoke('hide_widget'));
 
 for (const banner of document.querySelectorAll('.error-banner')) {
   banner.querySelector('.error-close').addEventListener('click', () => {
-    banner.dataset.dismissed = banner.dataset.key;
+    banner.dataset.dismissed = banner.dataset.kind;
     banner.hidden = true;
   });
 }

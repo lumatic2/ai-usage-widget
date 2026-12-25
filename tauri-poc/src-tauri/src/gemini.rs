@@ -1,4 +1,3 @@
-use std::fmt;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -6,23 +5,19 @@ use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::Failure;
+
 const CODE_ASSIST_BASE: &str = "https://cloudcode-pa.googleapis.com/v1internal";
 
 #[derive(Debug)]
 pub enum GeminiError {
     NotConfigured,
     SessionExpired,
-    Other(String),
+    Failed(Failure),
 }
 
-impl fmt::Display for GeminiError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            GeminiError::NotConfigured => write!(f, "Gemini not configured (no ~/.gemini/oauth_creds.json)"),
-            GeminiError::SessionExpired => write!(f, "Gemini session expired — run `gemini` CLI to refresh"),
-            GeminiError::Other(s) => write!(f, "{s}"),
-        }
-    }
+fn failed(what: impl Into<String>) -> GeminiError {
+    GeminiError::Failed(Failure::Other(what.into()))
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -35,12 +30,6 @@ pub struct GeminiQuotaEntry {
     pub remaining_percent: f64,
     pub reset_at: Option<String>,
     pub unit: String,
-}
-
-#[derive(Clone, Debug)]
-pub struct GeminiQuotaResponse {
-    pub plan_type: Option<String>,
-    pub quotas: Vec<GeminiQuotaEntry>,
 }
 
 #[derive(Deserialize)]
@@ -60,7 +49,7 @@ fn read_oauth_token() -> Result<String, GeminiError> {
     let path = oauth_path().ok_or(GeminiError::NotConfigured)?;
     let raw = std::fs::read_to_string(&path).map_err(|_| GeminiError::NotConfigured)?;
     let creds: OauthCreds =
-        serde_json::from_str(&raw).map_err(|e| GeminiError::Other(format!("oauth_creds parse: {e}")))?;
+        serde_json::from_str(&raw).map_err(|e| failed(format!("oauth_creds.json: {e}")))?;
     if creds.access_token.is_empty() {
         return Err(GeminiError::NotConfigured);
     }
@@ -74,19 +63,19 @@ fn read_oauth_token() -> Result<String, GeminiError> {
     Ok(creds.access_token)
 }
 
-pub async fn fetch_quota(timeout_ms: u64, retries: u32) -> Result<GeminiQuotaResponse, GeminiError> {
+pub async fn fetch_quota(timeout_ms: u64, retries: u32) -> Result<Vec<GeminiQuotaEntry>, GeminiError> {
     let token = read_oauth_token()?;
     let client = reqwest::Client::builder()
         .timeout(Duration::from_millis(timeout_ms))
         .build()
-        .map_err(|e| GeminiError::Other(format!("reqwest build: {e}")))?;
+        .map_err(|e| GeminiError::Failed(e.into()))?;
 
     let tier = post_code_assist(&client, &token, "loadCodeAssist", load_payload(None), retries).await?;
     let project_id = tier
         .get("cloudaicompanionProject")
         .and_then(|v| v.as_str())
         .map(|s| s.to_string())
-        .ok_or_else(|| GeminiError::Other("cloudaicompanionProject missing in loadCodeAssist response".into()))?;
+        .ok_or_else(|| failed("cloudaicompanionProject missing in loadCodeAssist response"))?;
 
     let quota_resp = post_code_assist(
         &client,
@@ -97,15 +86,7 @@ pub async fn fetch_quota(timeout_ms: u64, retries: u32) -> Result<GeminiQuotaRes
     )
     .await?;
 
-    let plan_type = tier
-        .get("paidTier")
-        .and_then(|p| p.get("name"))
-        .or_else(|| tier.get("currentTier").and_then(|c| c.get("name")))
-        .and_then(|v| v.as_str())
-        .map(|s| s.to_string());
-
-    let quotas = parse_quota_buckets(&quota_resp);
-    Ok(GeminiQuotaResponse { plan_type, quotas })
+    Ok(parse_quota_buckets(&quota_resp))
 }
 
 fn load_payload(project_id: Option<&str>) -> Value {
@@ -149,7 +130,7 @@ async fn post_code_assist(
                     return r
                         .json::<Value>()
                         .await
-                        .map_err(|e| GeminiError::Other(format!("{method} body: {e}")));
+                        .map_err(|e| failed(format!("{method}: {e}")));
                 }
                 if status == StatusCode::UNAUTHORIZED {
                     return Err(GeminiError::SessionExpired);
@@ -159,15 +140,13 @@ async fn post_code_assist(
                     tokio::time::sleep(Duration::from_millis(400 * (attempts as u64))).await;
                     continue;
                 }
-                let body_text = r.text().await.unwrap_or_default();
-                return Err(GeminiError::Other(format!("{method} HTTP {status}: {body_text}")));
+                return Err(GeminiError::Failed(Failure::Status(status.as_u16())));
             }
-            Err(e) if attempts < retries => {
+            Err(_) if attempts < retries => {
                 attempts += 1;
                 tokio::time::sleep(Duration::from_millis(400 * (attempts as u64))).await;
-                let _ = e;
             }
-            Err(e) => return Err(GeminiError::Other(format!("{method} request: {e}"))),
+            Err(e) => return Err(GeminiError::Failed(e.into())),
         }
     }
 }

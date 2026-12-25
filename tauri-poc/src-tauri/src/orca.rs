@@ -56,10 +56,16 @@ pub fn data_dir() -> Option<PathBuf> {
     std::env::var_os("APPDATA").map(|appdata| PathBuf::from(appdata).join("orca"))
 }
 
+const INDEX: &str = "orca-profile-index.json";
+
+pub fn is_installed() -> bool {
+    data_dir().is_some_and(|dir| dir.join(INDEX).exists())
+}
+
 /// `Ok(default)` when Orca isn't installed; `Err` when its state exists but
 /// can't be read right now, so the caller can keep the previous selection.
 pub fn read_selection(orca_dir: &Path) -> Result<Selection, String> {
-    let index_path = orca_dir.join("orca-profile-index.json");
+    let index_path = orca_dir.join(INDEX);
     if !index_path.exists() {
         return Ok(Selection::default());
     }

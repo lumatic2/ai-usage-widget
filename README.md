@@ -21,13 +21,13 @@ I run Claude Code and Codex side by side every day, and the answer to "do I have
 - Pixel-style floating widget
 - Side-by-side **Claude** + **Codex** panels
 - [Settings](#settings) window: switch every panel, and every bar in it, on or off. Changes show at once
-- Numbers turn yellow from 70% and red from 90%
+- Numbers turn yellow when 70% is used and red at 90%
 - Frameless transparent window, always on top. Drag it anywhere to move it, or its left or right edge to resize it; it is always as high as its content
 - Right click, or its icon at the end of the taskbar (Windows may put it behind `^`): hide or show it, refresh, settings, quit
-- Optional auto-launch at Windows login
+- Starts with Windows, unless you switch that off in the settings
 - English and Korean
 - Follows account switches within seconds, including accounts managed by [Orca](#orca-accounts)
-- Keeps the last reading of each account (up to 3 h) and says how old it is — a network blip or a rate limit doesn't blank the widget
+- Keeps the last reading (up to 3 h) and says how old it is — a network blip or a rate limit doesn't blank the widget
 - Optional [PC strip](#pc-strip): CPU, RAM, GPU, and what keeps them busy
 
 ## Requirements
@@ -36,6 +36,7 @@ I run Claude Code and Codex side by side every day, and the answer to "do I have
 - For development: Node.js 24+ and Rust 1.95+ (MSVC toolchain)
 - **Codex panel**: a Codex CLI login
 - **Claude panel**: a Claude Code login
+- **Gemini panel** (off by default): a Gemini CLI login
 
 > **macOS / Linux**: not supported. The Rust/Tauri side is mostly portable, but the Windows-only pieces (NSIS+MSI bundle, `tauri-plugin-autostart` LaunchAgent path, `%APPDATA%` config dir) need rework. PRs welcome.
 
@@ -72,7 +73,7 @@ Without the GitHub CLI, compare `(Get-FileHash $setup).Hash` with the SHA-256 th
 | Update | The same commands again. Settings and place stay |
 | Uninstall | `Start-Process "$env:LOCALAPPDATA\Fuel Light\uninstall.exe" -ArgumentList '/S' -Wait`. The settings stay in `%APPDATA%\com.lumatic2.ai-usage-widget` |
 
-On its first start the widget asks which panels to show. That is for the person at the PC to answer, and nothing is read before. It then reads the logins of Claude Code and Codex on this PC to ask Anthropic and OpenAI for the limits; [Security](#security) says what it does with them.
+On its first start the widget says what it reads and asks whether to go on, then which panels to show. That is for the person at the PC to answer; before that, nothing is read. It then reads the logins of Claude Code and Codex on this PC to ask Anthropic and OpenAI for the limits; [Security](#security) says what it does with them. From then on it starts with Windows; its settings switch that off.
 
 ## Build from source
 
@@ -104,7 +105,7 @@ They are stored at `%APPDATA%\com.lumatic2.ai-usage-widget\settings.json`. The f
 |---|---|
 | `displayMode` | `used` (current %) or `left` (default: `used`) |
 | `refreshIntervalMs` | Refresh interval in ms (10s–10min, clamped). Claude's limits are read [less often](#how-it-works) |
-| `openOnStartup` | Open widget at Windows login (writes a Run-key entry) |
+| `openOnStartup` | Start with Windows (default: `true`). It writes a Run-key entry, but not before you agree to the question of the first start |
 | `alwaysOnTop` | Stay on top of other windows |
 | `showClaude` / `showCodex` / `showGemini` | Show/hide each panel |
 | `showPc` | Show the [PC strip](#pc-strip) if there is something to show (default: `true`) |

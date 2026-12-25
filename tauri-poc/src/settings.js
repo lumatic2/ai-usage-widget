@@ -4,7 +4,8 @@ const byId = (id) => document.getElementById(id);
 const all = (selector) => [...document.querySelectorAll(selector)];
 
 let settings;
-let hasPc = false;
+// What the rows with `data-needs` are for.
+let there = {};
 // Changes are sent one after the other. Until the last one has arrived, any answer is
 // older than what the window shows.
 let lastSent = Promise.resolve();
@@ -12,7 +13,7 @@ let onTheWay = 0;
 
 function render() {
   setLanguage(settings.language);
-  for (const element of all('[data-needs="pc"]')) element.hidden = !hasPc;
+  for (const element of all('[data-needs]')) element.hidden = !there[element.dataset.needs];
 
   for (const input of all('[data-setting]')) {
     const value = settings[input.dataset.setting];
@@ -69,9 +70,9 @@ document.addEventListener('contextmenu', (event) => event.preventDefault());
 byId('quit').addEventListener('click', () => invoke('quit'));
 
 (async () => {
-  const [first, pc, version] = await Promise.all([invoke('get_settings'), invoke('get_pc'), invoke('plugin:app|version')]);
+  const [first, pc, orca, version] = await Promise.all([invoke('get_settings'), invoke('get_pc'), invoke('has_orca'), invoke('plugin:app|version')]);
   settings = first;
-  hasPc = pc !== null;
+  there = { pc: pc !== null, orca };
   byId('version').textContent = `v${version}`;
   render();
   window.__TAURI__.event.listen('settings', ({ payload }) => receive(payload));
