@@ -59,6 +59,15 @@ function limitsAt({ evening, isSwitched, morning }) {
   };
 }
 
+// For those who switch the strip on.
+const user = (who, cores, mb) => ({ who, what: who, cores, mb });
+const pc = {
+  cpu: { pct: 83, cores: 16, top: [user('rustc', 9.8, 2900), user('chrome', 1.1, 5120), user('node', .8, 2350), user('Windows', .6, 3480), user('blender', .4, 4200)] },
+  ram: { used_mb: 21400, total_mb: 32540, top: [user('chrome', 1.1, 5120), user('blender', .4, 4200), user('Windows', .6, 3480), user('rustc', 9.8, 2900), user('node', .8, 2350)] },
+  gpu: { temp: 61, pct: 46, top: [{ who: 'blender', what: 'blender', pct: 38 }, { who: 'chrome', what: 'chrome', pct: 6 }, { who: 'Windows', what: 'dwm', pct: 2 }] },
+  waiting: null
+};
+
 let chosen = {
   language: document.documentElement.lang,
   consentAccepted: true,
@@ -134,7 +143,7 @@ const base = new URL('.', document.currentScript?.src ?? document.querySelector(
 const app = {
   get_settings: settingsNow,
   get_initial_state: () => limitsAt(now),
-  get_pc: () => null,
+  get_pc: () => pc,
   has_orca: () => false,
   update_settings({ partial }) {
     chosen = { ...settingsNow(), ...partial };
