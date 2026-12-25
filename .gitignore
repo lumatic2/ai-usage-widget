@@ -39,3 +39,5 @@ create_shortcut.ps1
 # Local research and boards, not part of the public repo
 research/
 tmp/
+site/dist/
+site/.wrangler/

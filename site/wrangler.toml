@@ -1,0 +1,10 @@
+# widget.askewly.com: only files, no code. `node build.mjs` makes them.
+name = "ai-usage-widget-site"
+compatibility_date = "2026-12-01"
+
+[assets]
+directory = "./dist"
+
+[[routes]]
+pattern = "widget.askewly.com"
+custom_domain = true

@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="{{language}}">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{{title}}</title>
+    <meta name="description" content="{{description}}" />
+    <link rel="canonical" href="{{address}}" />
+    <link rel="alternate" hreflang="en" href="https://widget.askewly.com/" />
+    <link rel="alternate" hreflang="ko" href="https://widget.askewly.com/ko/" />
+    <link rel="alternate" hreflang="x-default" href="https://widget.askewly.com/" />
+    <link rel="alternate" type="text/markdown" href="{{root}}install.md" title="Install from the command line" />
+    <link rel="icon" href="{{root}}icon.png" />
+    <link rel="stylesheet" href="{{root}}site.css" />
+    <meta name="theme-color" content="#ffffff" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="{{h1}}" />
+    <meta property="og:description" content="{{description}}" />
+    <meta property="og:url" content="{{address}}" />
+    <meta property="og:image" content="https://widget.askewly.com/og.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <script type="application/ld+json">{{data}}</script>
+    <script src="{{root}}desktop.js" defer></script>
+  </head>
+  <body>
+    <header class="top">
+      <a class="name" href="./"><img src="{{root}}icon.png" width="28" height="28" alt="" />{{name}}</a>
+      <nav>
+        <a href="https://github.com/lumatic2/ai-usage-widget">GitHub</a>
+        <a href="{{otherPage}}" lang="{{otherLanguage}}" hreflang="{{otherLanguage}}">{{otherName}}</a>
+      </nav>
+    </header>
+    <main>
+      <section class="hero">
+        <h1>{{h1}}</h1>
+        <p>{{lede}}</p>
+        <div class="actions">
+          <a class="button" href="{{setup}}">{{download}}</a>
+          <a class="button button--second" href="#agent">{{agentLink}}</a>
+        </div>
+        <small>{{small}}</small>
+      </section>
+
+      <section class="desktop" aria-label="{{desktopLabel}}">
+        <iframe id="widget" title="{{name}}" hidden></iframe>
+        <div class="window" id="settings" hidden>
+          <div class="window-title">{{settingsTitle}}<button id="closeSettings" type="button" aria-label="{{close}}">×</button></div>
+          <iframe title="{{settingsTitle}}"></iframe>
+        </div>
+        <div class="taskbar">
+          <button id="tray" type="button" title="{{tray}}" aria-label="{{tray}}"><img src="{{root}}icon.png" width="20" height="20" alt="" /></button>
+          <time id="clock"></time>
+        </div>
+        <noscript><img src="{{root}}og.png" alt="{{desktopLabel}}" /></noscript>
+      </section>
+      <p class="caption">{{caption}}</p>
+
+      <section class="facts">{{facts}}
+      </section>
+
+      <section class="agent" id="agent">
+        <div>
+          <h2>{{agentTitle}}</h2>
+          <p>{{agentText}}</p>
+        </div>
+        <div class="prompt">
+          <p id="prompt">{{prompt}}</p>
+          <div class="actions">
+            <button class="button" id="copy" type="button" data-done="{{copied}}">{{copy}}</button>
+            <a href="{{root}}install.md">{{steps}}</a>
+          </div>
+        </div>
+      </section>
+
+      <section class="notes">
+        <h2>{{notesTitle}}</h2>
+        <dl>{{notes}}
+        </dl>
+      </section>
+    </main>
+    <footer>
+      <a href="https://askewly.com/"><img src="{{root}}askewly.svg" width="124" alt="Askewly" /></a>
+      <nav>
+        <a href="https://github.com/lumatic2/ai-usage-widget/releases">{{versions}}</a>
+        <a href="https://github.com/lumatic2/ai-usage-widget/blob/main/LICENSE">{{license}}</a>
+      </nav>
+    </footer>
+  </body>
+</html>
