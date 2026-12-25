@@ -6,6 +6,7 @@ mod orca;
 mod pc;
 mod secure;
 mod widget_core;
+mod window;
 
 use chrono::{DateTime, Utc};
 use claude_cache::ClaudeCache;
@@ -23,19 +24,24 @@ const WATCH_INTERVAL: Duration = Duration::from_secs(5);
 const PC_INTERVAL: Duration = Duration::from_secs(5);
 /// Orca doesn't renew a reading younger than this, so there is no news sooner.
 const ORCA_INTERVAL: Duration = Duration::from_secs(5 * 60);
-use tauri::{
-    Manager, PhysicalPosition, PhysicalSize, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent,
-};
-use tauri::Emitter;
+use tauri::{Emitter, Manager, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_notification::NotificationExt;
 
-const DEFAULT_WIDTH: u32 = 780;
-const SINGLE_PANEL_WIDTH: u32 = 410;
-const TRIPLE_PANEL_WIDTH: u32 = 1150;
-const HEIGHT: u32 = 320;
-const DEFAULT_X: i32 = 40;
-const DEFAULT_Y: i32 = 40;
+/// What can be switched off within the panels. The pages use the same names.
+const PARTS: [&str; 11] = [
+    "claudeFiveHour",
+    "claudeWeekly",
+    "claudeModels",
+    "codexFiveHour",
+    "codexWeekly",
+    "pcCpu",
+    "pcRam",
+    "pcGpu",
+    "pcWaiting",
+    "account",
+    "reset",
+];
 
 pub(crate) fn home_dir() -> PathBuf {
     std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")).unwrap_or_default().into()
@@ -96,23 +102,23 @@ struct ClaudeState {
 struct CodexState {
     is_configured: bool,
     needs_login: bool,
+    primary: WindowSlice,
+    secondary: WindowSlice,
+    error: Option<String>,
     is_cached: bool,
     /// Age of a cached reading.
     age_seconds: Option<u64>,
     account_email: Option<String>,
+    plan_type: String,
 }
 
+/// `None`: the panel is switched off, so it isn't read.
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 struct WidgetState {
-    plan_type: String,
-    primary: WindowSlice,
-    secondary: WindowSlice,
-    codex: CodexState,
-    claude: ClaudeState,
-    display_mode: String,
-    error: Option<String>,
-    gemini: GeminiState,
+    codex: Option<CodexState>,
+    claude: Option<ClaudeState>,
+    gemini: Option<GeminiState>,
     /// Which accounts the numbers belong to — internal, for alert bookkeeping.
     #[serde(skip)]
     claude_key: String,
@@ -142,6 +148,12 @@ struct PublicSettings {
     /// Shown only if something measures the PC. See [`pc`].
     #[serde(default = "default_show_pc")]
     show_pc: bool,
+    /// How many of the biggest users to name below each PC bar.
+    #[serde(default = "default_pc_users")]
+    pc_users: u32,
+    /// Those of [`PARTS`] that are switched off.
+    #[serde(default)]
+    hidden: Vec<String>,
     #[serde(default = "default_ui_scale")]
     ui_scale: f32,
     enable_usage_alerts: bool,
@@ -157,9 +169,6 @@ struct PublicSettings {
     width: Option<u32>,
     #[serde(default)]
     height: Option<u32>,
-    /// The part of `height` that the PC strip takes up.
-    #[serde(default)]
-    pc_height: u32,
     #[serde(default)]
     cached_org_uuid: Option<String>,
     #[serde(default)]
@@ -193,6 +202,10 @@ fn default_show_pc() -> bool {
     true
 }
 
+fn default_pc_users() -> u32 {
+    1
+}
+
 fn default_ui_scale() -> f32 {
     1.0
 }
@@ -205,6 +218,8 @@ impl Default for PublicSettings {
             show_codex: true,
             show_gemini: false,
             show_pc: true,
+            pc_users: default_pc_users(),
+            hidden: Vec::new(),
             ui_scale: 1.0,
             enable_usage_alerts: true,
             usage_alert_thresholds: vec![30, 60, 80, 90],
@@ -213,11 +228,10 @@ impl Default for PublicSettings {
             always_on_top: true,
             fetch_timeout_ms: 8_000,
             fetch_retries: 2,
-            x: DEFAULT_X,
-            y: DEFAULT_Y,
+            x: 40,
+            y: 40,
             width: None,
             height: None,
-            pc_height: 0,
             cached_org_uuid: None,
             claude_session_key: None,
             claude_account_label: None,
@@ -322,23 +336,6 @@ impl AccountAlerts {
 struct WindowAlertSlot {
     last_value: Option<f64>,
     notified: std::collections::BTreeSet<u32>,
-}
-
-fn panel_count(s: &PublicSettings) -> u32 {
-    (s.show_claude as u32) + (s.show_codex as u32) + (s.show_gemini as u32)
-}
-
-fn target_width(s: &PublicSettings) -> u32 {
-    let width = match panel_count(s) {
-        3 => TRIPLE_PANEL_WIDTH,
-        2 => DEFAULT_WIDTH,
-        _ => SINGLE_PANEL_WIDTH,
-    };
-    scaled(width, s.ui_scale)
-}
-
-fn scaled(length: u32, scale: f32) -> u32 {
-    (length as f32 * scale).round() as u32
 }
 
 fn load_from_disk(path: &PathBuf) -> PublicSettings {
@@ -491,27 +488,17 @@ async fn build_widget_state(
     settings: &PublicSettings,
     now: bool,
 ) -> WidgetState {
-    let mut widget = WidgetState {
-        plan_type: "CODEX".into(),
-        primary: WindowSlice::default(),
-        secondary: WindowSlice::default(),
-        codex: CodexState::default(),
-        claude: ClaudeState::default(),
-        display_mode: settings.display_mode.clone(),
-        error: None,
-        gemini: GeminiState::default(),
-        claude_key: String::new(),
-        codex_key: String::new(),
-    };
     let state = app.state::<AppState>();
     if !settings.consent_accepted {
-        return widget;
+        return WidgetState {
+            codex: None,
+            claude: None,
+            gemini: None,
+            claude_key: String::new(),
+            codex_key: String::new(),
+        };
     }
     let accounts = resolve_accounts(&state, settings);
-    widget.claude_key = accounts.claude_key.clone();
-    widget.codex_key = accounts.codex_key();
-
-    // Hidden panels cost nothing.
     let codex_future = async {
         if settings.show_codex {
             Some(fetch_codex_panel(&state, settings, &accounts).await)
@@ -521,47 +508,35 @@ async fn build_widget_state(
     };
     let claude_future = async {
         if settings.show_claude {
-            fetch_claude_panel(app, &state, settings, &accounts, now).await
+            Some(fetch_claude_panel(app, &state, settings, &accounts, now).await)
         } else {
-            ClaudeState::default()
+            None
         }
     };
     let gemini_future = async {
         if settings.show_gemini {
-            build_gemini_state(
+            Some(build_gemini_state(
                 gemini::fetch_quota(settings.fetch_timeout_ms, settings.fetch_retries).await,
-            )
+            ))
         } else {
-            GeminiState::default()
+            None
         }
     };
     let (codex, claude, gemini) = tokio::join!(codex_future, claude_future, gemini_future);
-
-    if let Some(codex) = codex {
-        widget.plan_type = codex.plan_type;
-        widget.primary = codex.primary;
-        widget.secondary = codex.secondary;
-        widget.codex = codex.state;
-        widget.error = codex.error;
+    WidgetState {
+        codex,
+        claude,
+        gemini,
+        codex_key: accounts.codex_key(),
+        claude_key: accounts.claude_key,
     }
-    widget.claude = claude;
-    widget.gemini = gemini;
-    widget
-}
-
-struct CodexPanel {
-    plan_type: String,
-    primary: WindowSlice,
-    secondary: WindowSlice,
-    state: CodexState,
-    error: Option<String>,
 }
 
 async fn fetch_codex_panel(
     state: &AppState,
     settings: &PublicSettings,
     accounts: &Accounts,
-) -> CodexPanel {
+) -> CodexState {
     let key = accounts.codex_key();
     let result = codex::fetch_usage(
         &accounts.codex_home,
@@ -570,28 +545,19 @@ async fn fetch_codex_panel(
     )
     .await;
     let error = result.as_ref().err().map(|e| e.to_string());
-    let mut panel = CodexPanel {
-        plan_type: "CODEX".into(),
-        primary: WindowSlice::default(),
-        secondary: WindowSlice::default(),
-        state: CodexState {
-            is_configured: true,
-            ..CodexState::default()
-        },
-        error,
-    };
+    let mut panel = CodexState { is_configured: true, error, ..CodexState::default() };
     let usage = match result {
         Ok(usage) => {
             store_cache(&state.last_codex_good, &key, usage.clone());
             Some(usage)
         }
         Err(codex::CodexError::NotConfigured) => {
-            panel.state.is_configured = false;
+            panel.is_configured = false;
             panel.error = None;
             None
         }
         Err(codex::CodexError::SessionExpired) => {
-            panel.state.needs_login = true;
+            panel.needs_login = true;
             None
         }
         Err(codex::CodexError::Other(_)) => {
@@ -604,8 +570,8 @@ async fn fetch_codex_panel(
                 .filter(|(usage, _)| {
                     usage.primary.used_percent.or(usage.secondary.used_percent).is_some()
                 });
-            panel.state.is_cached = last.is_some();
-            panel.state.age_seconds = last.as_ref().map(|(_, age)| age.as_secs());
+            panel.is_cached = last.is_some();
+            panel.age_seconds = last.as_ref().map(|(_, age)| age.as_secs());
             last.map(|(usage, _)| usage)
         }
     };
@@ -613,7 +579,7 @@ async fn fetch_codex_panel(
         panel.plan_type = usage.plan_type;
         panel.primary = usage.primary;
         panel.secondary = usage.secondary;
-        panel.state.account_email = usage.account_email;
+        panel.account_email = usage.account_email;
     }
     panel
 }
@@ -748,6 +714,10 @@ fn check_thresholds(
 async fn refresh(app: &tauri::AppHandle, now: bool) -> Result<(), String> {
     let state = app.state::<AppState>();
     let _one_at_a_time = state.refresh_lock.lock().await;
+    if now {
+        // The numbers may well stay the same.
+        let _ = app.emit("refreshing", ());
+    }
     let settings = state.settings.lock().map_err(|e| e.to_string())?.clone();
     let widget_state = build_widget_state(app, &settings, now).await;
     emit_usage_update(app, &settings, widget_state);
@@ -755,9 +725,20 @@ async fn refresh(app: &tauri::AppHandle, now: bool) -> Result<(), String> {
 }
 
 /// Refresh without keeping the caller waiting.
-fn refresh_in_background(app: &tauri::AppHandle) {
+fn refresh_in_background(app: &tauri::AppHandle, now: bool) {
     let app = app.clone();
-    tauri::async_runtime::spawn(async move { refresh(&app, false).await });
+    tauri::async_runtime::spawn(async move { refresh(&app, now).await });
+}
+
+fn settings(app: &tauri::AppHandle) -> PublicSettings {
+    let state = app.state::<AppState>();
+    let settings = state.settings.lock();
+    settings.map(|settings| settings.clone()).unwrap_or_default()
+}
+
+/// Words outside of the pages, in the chosen language.
+fn text(app: &tauri::AppHandle, english: &'static str, korean: &'static str) -> &'static str {
+    if settings(app).language == "ko" { korean } else { english }
 }
 
 fn emit_usage_update(app: &tauri::AppHandle, settings: &PublicSettings, state: WidgetState) {
@@ -770,42 +751,109 @@ fn dispatch_alerts(app: &tauri::AppHandle, settings: &PublicSettings, state: &Wi
         return;
     }
     let Some(app_state) = app.try_state::<AppState>() else { return; };
-    let mut alerts: Vec<(String, String)> = Vec::new();
+    let mut alerts = Vec::new();
     {
         let Ok(mut guard) = app_state.alert_state.lock() else { return; };
         let guard = &mut *guard;
         let thresholds = &settings.usage_alert_thresholds;
         let panels = [
-            ("Codex", &mut guard.codex, &state.codex_key, &state.primary, &state.secondary),
+            (
+                "Codex",
+                &mut guard.codex,
+                &state.codex_key,
+                state.codex.as_ref().map(|panel| (&panel.primary, &panel.secondary)),
+            ),
             (
                 "Claude",
                 &mut guard.claude,
                 &state.claude_key,
-                &state.claude.primary,
-                &state.claude.secondary,
+                state.claude.as_ref().map(|panel| (&panel.primary, &panel.secondary)),
             ),
         ];
-        for (name, alerts_shown, account_key, primary, secondary) in panels {
+        for (name, alerts_shown, account_key, limits) in panels {
+            let Some((primary, secondary)) = limits else { continue };
             // No reading, no news — and the account may be unknown just now.
             if primary.used_percent.is_none() && secondary.used_percent.is_none() {
                 continue;
             }
             let shown = alerts_shown.for_account(account_key);
-            for (window, slot, usage) in [
-                ("5-hour", &mut shown.primary, primary),
-                ("weekly", &mut shown.secondary, secondary),
+            for (limit, slot, usage) in [
+                (Limit::FiveHour, &mut shown.primary, primary),
+                (Limit::Weekly, &mut shown.secondary, secondary),
             ] {
-                if let Some(t) = check_thresholds(slot, usage.used_percent, thresholds) {
-                    alerts.push((
-                        format!("{} {} usage at {t}%", name.to_uppercase(), window.to_uppercase()),
-                        format!("{name} {window} usage hit {t}%"),
+                if settings.hidden.contains(&limit.part(name)) {
+                    continue;
+                }
+                if let Some(percent) = check_thresholds(slot, usage.used_percent, thresholds) {
+                    alerts.push(limit.alert(
+                        name,
+                        percent,
+                        usage.reset_after_seconds,
+                        settings.language == "ko",
                     ));
                 }
             }
         }
     }
-    for (title, body) in alerts {
-        let _ = app.notification().builder().title(title).body(body).show();
+    for (title, text) in alerts {
+        let toast = app.notification().builder().title(title);
+        let _ = match text {
+            Some(text) => toast.body(text),
+            None => toast,
+        }
+        .show();
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Limit {
+    FiveHour,
+    Weekly,
+}
+
+impl Limit {
+    /// Its name in [`PARTS`].
+    fn part(self, panel: &str) -> String {
+        let limit = match self {
+            Limit::FiveHour => "FiveHour",
+            Limit::Weekly => "Weekly",
+        };
+        format!("{}{limit}", panel.to_lowercase())
+    }
+
+    /// Title and text of the notification. Without a text if nobody knows when the
+    /// limit resets.
+    fn alert(
+        self,
+        panel: &str,
+        percent: u32,
+        reset_after_seconds: Option<i64>,
+        in_korean: bool,
+    ) -> (String, Option<String>) {
+        let limit = match (self, in_korean) {
+            (Limit::FiveHour, true) => "5시간",
+            (Limit::Weekly, true) => "주간",
+            (Limit::FiveHour, false) => "5-hour",
+            (Limit::Weekly, false) => "weekly",
+        };
+        let title = if in_korean {
+            format!("{panel} {limit} 한도 {percent}% 사용")
+        } else {
+            format!("{panel} {limit} limit: {percent}% used")
+        };
+        let text = reset_after_seconds.map(|seconds| {
+            let minutes = seconds.max(0) / 60;
+            let (days, hours, minutes) = (minutes / 1440, minutes / 60 % 24, minutes % 60);
+            match (days, hours, in_korean) {
+                (0, 0, true) => format!("{minutes}분 뒤에 리셋됩니다."),
+                (0, _, true) => format!("{hours}시간 {minutes}분 뒤에 리셋됩니다."),
+                (_, _, true) => format!("{days}일 {hours}시간 뒤에 리셋됩니다."),
+                (0, 0, false) => format!("Resets in {minutes}m."),
+                (0, _, false) => format!("Resets in {hours}h {minutes}m."),
+                (_, _, false) => format!("Resets in {days}d {hours}h."),
+            }
+        });
+        (title, text)
     }
 }
 
@@ -1038,7 +1086,11 @@ fn sanitize(mut s: PublicSettings) -> PublicSettings {
         "cookie" => "cookie".into(),
         _ => "auto".into(),
     };
-    if !s.show_claude && !s.show_codex && !s.show_gemini {
+    s.hidden.retain(|part| PARTS.contains(&part.as_str()));
+    s.hidden.sort();
+    s.hidden.dedup();
+    s.pc_users = s.pc_users.min(5);
+    if !s.show_claude && !s.show_codex && !s.show_gemini && !s.show_pc {
         s.show_claude = true;
     }
     s
@@ -1052,19 +1104,30 @@ fn merge_partial(current: &PublicSettings, partial: &serde_json::Value) -> Publi
         if let Some(v) = o.get("showCodex").and_then(|x| x.as_bool()) { next.show_codex = v; }
         if let Some(v) = o.get("showGemini").and_then(|x| x.as_bool()) { next.show_gemini = v; }
         if let Some(v) = o.get("showPc").and_then(|x| x.as_bool()) { next.show_pc = v; }
+        if let Some(v) = o.get("pcUsers").and_then(|x| x.as_u64()) { next.pc_users = v as u32; }
+        if let Some(parts) = o.get("hidden").and_then(|x| x.as_array()) {
+            next.hidden = parts.iter().filter_map(|part| part.as_str().map(String::from)).collect();
+        }
         if let Some(v) = o.get("uiScale").and_then(|x| x.as_f64()) { next.ui_scale = v as f32; }
         if let Some(v) = o.get("enableUsageAlerts").and_then(|x| x.as_bool()) { next.enable_usage_alerts = v; }
         if let Some(v) = o.get("refreshIntervalMs").and_then(|x| x.as_u64()) { next.refresh_interval_ms = v; }
         if let Some(v) = o.get("openOnStartup").and_then(|x| x.as_bool()) { next.open_on_startup = v; }
+        if let Some(v) = o.get("alwaysOnTop").and_then(|x| x.as_bool()) { next.always_on_top = v; }
         if let Some(v) = o.get("language").and_then(|x| x.as_str()) { next.language = v.to_string(); }
         if let Some(v) = o.get("claudeSource").and_then(|x| x.as_str()) { next.claude_source = v.to_string(); }
         if let Some(arr) = o.get("usageAlertThresholds").and_then(|x| x.as_array()) {
             next.usage_alert_thresholds = arr.iter().filter_map(|n| n.as_u64().map(|x| x as u32)).collect();
         }
     }
-    let mut next = sanitize(next);
-    next.pc_height = scaled(next.pc_height, next.ui_scale / current.ui_scale);
-    next
+    sanitize(next)
+}
+
+/// Whether a panel now needs numbers that weren't read before.
+fn needs_reading(previous: &PublicSettings, next: &PublicSettings) -> bool {
+    (next.show_claude && !previous.show_claude)
+        || (next.show_codex && !previous.show_codex)
+        || (next.show_gemini && !previous.show_gemini)
+        || next.claude_source != previous.claude_source
 }
 
 // ---- Commands ----
@@ -1087,52 +1150,33 @@ async fn get_pc(app: tauri::AppHandle) -> Option<pc::Pc> {
     read_pc(&app)
 }
 
-/// The PC strip got another height, or 0 as it is hidden now. Give it room, or take
-/// the room back.
 #[tauri::command]
-async fn set_pc_height(app: tauri::AppHandle, height: u32) -> Result<(), String> {
-    let state = app.state::<AppState>();
-    let before = {
-        let mut settings = state.settings.lock().map_err(|e| e.to_string())?;
-        std::mem::replace(&mut settings.pc_height, height)
-    };
-    let Some(win) = app.get_webview_window("main").filter(|_| height != before) else {
-        return Ok(());
-    };
-    state.settings_dirty.store(true, Ordering::Relaxed);
-    let size = win.inner_size().map_err(|e| e.to_string())?;
-    let height = (size.height + height).saturating_sub(before);
-    win.set_size(PhysicalSize { width: size.width, height }).map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-async fn get_settings(state: tauri::State<'_, AppState>) -> Result<PublicSettings, String> {
+async fn get_settings(state: tauri::State<'_, AppState>) -> Result<SettingsView, String> {
     state.settings.lock().map(|s| for_renderer(&s)).map_err(|e| e.to_string())
 }
 
-/// The renderer never needs the session key.
-fn for_renderer(settings: &PublicSettings) -> PublicSettings {
-    PublicSettings {
-        claude_session_key: None,
-        ..settings.clone()
+/// The settings as the pages see them.
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct SettingsView {
+    #[serde(flatten)]
+    settings: PublicSettings,
+    has_web_login: bool,
+}
+
+/// The pages never need the session key.
+fn for_renderer(settings: &PublicSettings) -> SettingsView {
+    SettingsView {
+        has_web_login: has_web_login(settings),
+        settings: PublicSettings { claude_session_key: None, ..settings.clone() },
     }
 }
 
-/// Fit the window to the number of visible panels and the text size. Otherwise it
-/// keeps the size it was given by hand.
-fn resize_to_panels(app: &tauri::AppHandle, previous: &PublicSettings, next: &PublicSettings) {
-    let Some(win) = app.get_webview_window("main") else { return };
-    let Ok(before) = win.inner_size() else { return };
-    let scale = next.ui_scale / previous.ui_scale;
-    let width = if panel_count(previous) == panel_count(next) {
-        scaled(before.width, scale)
-    } else {
-        target_width(next)
-    };
-    let size = PhysicalSize { width, height: scaled(before.height, scale) };
-    if size != before {
-        let _ = win.set_size(size);
-    }
+/// Both windows show the settings.
+fn publish_settings(app: &tauri::AppHandle, settings: &PublicSettings) -> SettingsView {
+    let view = for_renderer(settings);
+    let _ = app.emit("settings", &view);
+    view
 }
 
 #[tauri::command]
@@ -1140,7 +1184,7 @@ async fn update_settings(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
     partial: serde_json::Value,
-) -> Result<PublicSettings, String> {
+) -> Result<SettingsView, String> {
     let (previous, next) = {
         let mut guard = state.settings.lock().map_err(|e| e.to_string())?;
         let next = merge_partial(&guard, &partial);
@@ -1150,30 +1194,17 @@ async fn update_settings(
     if previous.open_on_startup != next.open_on_startup {
         sync_autostart(&app, next.open_on_startup);
     }
-    resize_to_panels(&app, &previous, &next);
-    // Show the effect now instead of at the next interval.
-    refresh_in_background(&app);
-    Ok(for_renderer(&next))
-}
-
-#[tauri::command]
-async fn set_display_mode(
-    state: tauri::State<'_, AppState>,
-    mode: String,
-) -> Result<serde_json::Value, String> {
-    {
-        let mut guard = state.settings.lock().map_err(|e| e.to_string())?;
-        guard.display_mode = mode.clone();
+    if previous.always_on_top != next.always_on_top {
+        window::set_always_on_top(&app, next.always_on_top);
     }
-    let snapshot = state.settings.lock().map(|s| s.clone()).map_err(|e| e.to_string())?;
-    save_to_disk(&state.settings_path, &snapshot);
-    Ok(serde_json::json!({ "displayMode": mode }))
-}
-
-#[tauri::command]
-async fn refresh_now(app: tauri::AppHandle, force: bool) -> Result<bool, String> {
-    refresh(&app, force).await?;
-    Ok(true)
+    if previous.language != next.language {
+        window::update_language(&app);
+    }
+    window::fit_width(&app, &previous, &next);
+    if needs_reading(&previous, &next) {
+        refresh_in_background(&app, false);
+    }
+    Ok(publish_settings(&app, &next))
 }
 
 #[tauri::command]
@@ -1182,7 +1213,7 @@ async fn accept_consent(
     state: tauri::State<'_, AppState>,
     show_claude: bool,
     show_codex: bool,
-) -> Result<PublicSettings, String> {
+) -> Result<SettingsView, String> {
     let (previous, snapshot) = {
         let mut guard = state.settings.lock().map_err(|e| e.to_string())?;
         let previous = guard.clone();
@@ -1195,9 +1226,9 @@ async fn accept_consent(
         (previous, guard.clone())
     };
     save_to_disk(&state.settings_path, &snapshot);
-    resize_to_panels(&app, &previous, &snapshot);
-    refresh(&app, false).await?;
-    Ok(for_renderer(&snapshot))
+    window::fit_width(&app, &previous, &snapshot);
+    refresh_in_background(&app, false);
+    Ok(publish_settings(&app, &snapshot))
 }
 
 #[tauri::command]
@@ -1268,6 +1299,7 @@ async fn poll_claude_session_cookie(app: tauri::AppHandle) {
                 guard.clone()
             };
             save_to_disk(&state.settings_path, &snapshot);
+            publish_settings(&app, &snapshot);
         };
 
         let _ = window.close();
@@ -1290,17 +1322,12 @@ async fn claude_logout(
         guard.clone()
     };
     save_to_disk(&state.settings_path, &snapshot);
+    publish_settings(&app, &snapshot);
     if let (Ok(mut cache), Some(org)) = (state.claude_cache.lock(), org) {
         cache.forget(&org, Utc::now());
     }
     refresh(&app, false).await?;
     Ok(true)
-}
-
-#[tauri::command]
-async fn hide_widget(app: tauri::AppHandle) {
-    flush_settings(&app.state::<AppState>());
-    app.exit(0);
 }
 
 fn flush_settings(state: &AppState) {
@@ -1311,36 +1338,13 @@ fn flush_settings(state: &AppState) {
     }
 }
 
-/// The saved position, or the default when it is on no connected monitor (the
-/// widget has no taskbar entry to bring it back with).
-fn visible_position(win: &tauri::WebviewWindow, x: i32, y: i32) -> PhysicalPosition<i32> {
-    let monitors = win.available_monitors().unwrap_or_default();
-    let on_screen = monitors.iter().any(|m| {
-        let (pos, size) = (m.position(), m.size());
-        // Enough of the title area must be reachable to drag the widget.
-        x + 100 > pos.x
-            && x + 100 < pos.x + size.width as i32
-            && y + 40 > pos.y
-            && y + 40 < pos.y + size.height as i32
-    });
-    if on_screen || monitors.is_empty() {
-        PhysicalPosition { x, y }
-    } else {
-        PhysicalPosition { x: DEFAULT_X, y: DEFAULT_Y }
-    }
-}
-
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         // Must be the first plugin. A second copy (e.g. shortcut + autostart)
         // just surfaces the running one.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            if let Some(win) = app.get_webview_window("main") {
-                let _ = win.unminimize();
-                let _ = win.show();
-                let _ = win.set_focus();
-            }
+            window::show(app);
         }))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
@@ -1360,14 +1364,7 @@ pub fn run() {
             }
             let claude_cache = ClaudeCache::load(settings_path.with_file_name("claude-usage.json"));
 
-            if let Some(win) = app.get_webview_window("main") {
-                let _ = win.set_position(visible_position(&win, loaded.x, loaded.y));
-                let width = loaded.width.unwrap_or_else(|| target_width(&loaded));
-                let height = loaded.height.unwrap_or(HEIGHT);
-                let _ = win.set_size(PhysicalSize { width, height });
-                let _ = win.set_always_on_top(loaded.always_on_top);
-            }
-
+            window::restore(app.handle(), &loaded);
             sync_autostart(app.handle(), loaded.open_on_startup);
 
             app.manage(AppState {
@@ -1381,6 +1378,7 @@ pub fn run() {
                 orca_answer: Mutex::new(None),
                 refresh_lock: tokio::sync::Mutex::new(()),
             });
+            window::create_tray(app.handle())?;
 
             let app_handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
@@ -1438,6 +1436,12 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if window.label() != "main" { return; }
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                // Only "Quit" ends the widget.
+                api.prevent_close();
+                tauri::async_runtime::spawn(window::hide_widget(window.app_handle().clone()));
+                return;
+            }
             let Some(state) = window.app_handle().try_state::<AppState>() else { return };
             let Ok(mut settings) = state.settings.lock() else { return };
             match event {
@@ -1457,15 +1461,16 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_initial_state,
             get_pc,
-            set_pc_height,
             get_settings,
             update_settings,
-            set_display_mode,
-            refresh_now,
             accept_consent,
             claude_login,
             claude_logout,
-            hide_widget,
+            window::fit_height,
+            window::open_settings,
+            window::show_menu,
+            window::hide_widget,
+            window::quit,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -1496,6 +1501,44 @@ mod tests {
         assert_eq!(check_thresholds(slot, Some(41.0), &[30]), None);
         let slot = &mut alerts.for_account("b").primary;
         assert_eq!(check_thresholds(slot, Some(41.0), &[30]), Some(30));
+    }
+
+    #[test]
+    fn alerts_say_which_limit_and_when_it_ends() {
+        let alert = |limit: Limit, reset, in_korean| {
+            let (title, text) = limit.alert("Claude", 80, reset, in_korean);
+            text.map_or(title.clone(), |text| format!("{title} | {text}"))
+        };
+        assert_eq!(
+            alert(Limit::Weekly, Some(526_000), false),
+            "Claude weekly limit: 80% used | Resets in 6d 2h."
+        );
+        assert_eq!(
+            alert(Limit::FiveHour, Some(7_500), true),
+            "Claude 5시간 한도 80% 사용 | 2시간 5분 뒤에 리셋됩니다."
+        );
+        assert_eq!(alert(Limit::FiveHour, None, false), "Claude 5-hour limit: 80% used");
+        for panel in ["Claude", "Codex"] {
+            for limit in [Limit::FiveHour, Limit::Weekly] {
+                assert!(PARTS.contains(&limit.part(panel).as_str()));
+            }
+        }
+    }
+
+    #[test]
+    fn settings_are_kept_usable() {
+        let change = |partial| merge_partial(&PublicSettings::default(), &partial);
+        let next = change(serde_json::json!({
+            "hidden": ["reset", "pcGpu", "reset", "nonsense"], "pcUsers": 99, "alwaysOnTop": false
+        }));
+        assert_eq!(next.hidden, ["pcGpu", "reset"]);
+        assert_eq!((next.pc_users, next.always_on_top), (5, false));
+        // The PC strip alone will do, but something has to be left.
+        let only_pc = serde_json::json!({ "showClaude": false, "showCodex": false });
+        assert!(!change(only_pc.clone()).show_claude);
+        let mut nothing = only_pc;
+        nothing["showPc"] = false.into();
+        assert!(change(nothing).show_claude);
     }
 
     #[test]

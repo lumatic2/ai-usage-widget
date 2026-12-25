@@ -4,241 +4,114 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>AI Usage Widget</title>
+    <link rel="stylesheet" href="./colors.css" />
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
-    <main class="widget">
-      <div class="resize-handle resize-handle--n no-drag" data-resize="North"></div>
-      <div class="resize-handle resize-handle--s no-drag" data-resize="South"></div>
-      <div class="resize-handle resize-handle--w no-drag" data-resize="West"></div>
-      <div class="resize-handle resize-handle--e no-drag" data-resize="East"></div>
-      <div class="resize-handle resize-handle--nw no-drag" data-resize="NorthWest"></div>
-      <div class="resize-handle resize-handle--ne no-drag" data-resize="NorthEast"></div>
-      <div class="resize-handle resize-handle--sw no-drag" data-resize="SouthWest"></div>
-      <div class="resize-handle resize-handle--se no-drag" data-resize="SouthEast"></div>
-      <section class="card drag" data-tauri-drag-region>
-        <div class="card-actions no-drag" id="cardActions">
-          <button class="settings-toggle" id="settingsToggleButton" type="button" aria-label="Open settings">⚙</button>
-          <button class="hide" id="hideButton" type="button" aria-label="Hide widget">×</button>
-        </div>
-        <div class="two-col two-col--dual">
-          <div class="col col--claude">
-            <div class="title-row title-row--claude">
-              <span class="title-text title-text--claude">CLAUDE</span>
-              <span class="age-tag" id="claudeAgeTag" hidden></span>
-            </div>
-            <div class="account-tag" id="claudeAccountTag" hidden></div>
-            <div class="stack stack--claude" id="claudeSection">
-              <div class="pixel-card-wrap">
-                <div class="pixel-bar pixel-bar--purple" id="claudePrimaryBar">
-                  <div class="bar-left">
-                    <img class="bar-icon" src="./icon-5h.svg" alt="" draggable="false" />
-                    <span class="bar-label">5-HOUR</span>
-                  </div>
-                  <span class="bar-value" id="claudePrimaryValue">--%</span>
-                  <div class="bar-progress"><span class="bar-progress-fill bar-progress-fill--purple" id="claudePrimaryProgress"></span></div>
-                </div>
-                <div class="reset-tag" id="claudePrimaryResetTag"><span class="reset-tag-text" id="claudePrimaryReset">reset --</span></div>
-              </div>
-              <div class="pixel-card-wrap">
-                <div class="pixel-bar pixel-bar--teal" id="claudeSecondaryBar">
-                  <div class="bar-left">
-                    <img class="bar-icon" src="./icon-week.svg" alt="" draggable="false" />
-                    <span class="bar-label">WEEKLY</span>
-                  </div>
-                  <span class="bar-value" id="claudeSecondaryValue">--%</span>
-                  <div class="bar-progress"><span class="bar-progress-fill bar-progress-fill--teal" id="claudeSecondaryProgress"></span></div>
-                </div>
-                <div class="reset-tag" id="claudeSecondaryResetTag"><span class="reset-tag-text" id="claudeSecondaryReset">reset --</span></div>
-              </div>
-              <div id="claudeScopedList" class="stack" hidden></div>
-            </div>
-            <div class="claude-login-wrap" id="claudeLoginWrap" hidden>
-              <button class="claude-login-btn no-drag" id="claudeLoginBtn" type="button">LOGIN</button>
-              <span class="claude-login-hint" id="claudeLoginHint" data-i18n="claudeLoginHint">Click to sign in at claude.ai</span>
-            </div>
-            <div class="error-banner error-banner--claude" id="claudeErrorBanner" hidden>
-              <span class="error-label">CLAUDE</span>
-              <span class="error-text" id="claudeErrorText">Claude usage unavailable.</span>
-              <button class="error-close no-drag" id="claudeErrorCloseButton" type="button" aria-label="Dismiss Claude error">x</button>
-            </div>
+    <main class="widget" id="widget">
+      <div class="resize-handle resize-handle--w" data-resize="West"></div>
+      <div class="resize-handle resize-handle--e" data-resize="East"></div>
+      <div class="card-actions">
+        <button id="settingsButton" type="button" data-title="button.settings">⚙</button>
+        <button id="hideButton" type="button" data-title="button.hide">–</button>
+      </div>
+      <div class="two-col">
+        <div class="col col--claude" id="claudePanel" hidden>
+          <div class="title-row">
+            <span class="title-text title-text--claude">CLAUDE</span>
+            <span class="age-tag" hidden></span>
           </div>
-          <div class="col col--codex">
-            <div class="title-row title-row--codex">
-              <span class="title-text">CODEX</span>
-              <span class="age-tag" id="codexAgeTag" hidden></span>
-            </div>
-            <div class="account-tag" id="codexAccountTag" hidden></div>
-            <div class="stack" id="codexSection">
-              <div class="pixel-card-wrap">
-                <div class="pixel-bar pixel-bar--gold" id="codexPrimaryBar">
-                  <div class="bar-left">
-                    <img class="bar-icon" src="./icon-5h.svg" alt="" draggable="false" />
-                    <span class="bar-label">5-HOUR</span>
-                  </div>
-                  <span class="bar-value" id="primaryValue">--%</span>
-                  <div class="bar-progress"><span class="bar-progress-fill bar-progress-fill--gold" id="primaryProgress"></span></div>
-                </div>
-                <div class="reset-tag" id="primaryResetTag"><span class="reset-tag-text" id="primaryReset">reset --</span></div>
-              </div>
-              <div class="pixel-card-wrap">
-                <div class="pixel-bar pixel-bar--green" id="codexSecondaryBar">
-                  <div class="bar-left">
-                    <img class="bar-icon" src="./icon-week.svg" alt="" draggable="false" />
-                    <span class="bar-label">WEEKLY</span>
-                  </div>
-                  <span class="bar-value" id="secondaryValue">--%</span>
-                  <div class="bar-progress"><span class="bar-progress-fill bar-progress-fill--green" id="secondaryProgress"></span></div>
-                </div>
-                <div class="reset-tag" id="secondaryResetTag"><span class="reset-tag-text" id="secondaryReset">reset --</span></div>
-              </div>
-            </div>
-            <div class="error-banner" id="errorBanner" hidden>
-              <span class="error-label">ERROR</span>
-              <span class="error-text" id="errorText">Unable to refresh usage.</span>
-              <button class="error-close no-drag" id="errorCloseButton" type="button" aria-label="Dismiss error">x</button>
-            </div>
+          <div class="account-tag" hidden></div>
+          <div class="stack"></div>
+          <div class="claude-login-wrap" id="claudeLogin" hidden>
+            <button class="claude-login-btn" id="claudeLoginButton" type="button">LOGIN</button>
+            <span class="claude-login-hint" id="claudeLoginHint"></span>
           </div>
-          <div class="col col--gemini">
-            <div class="title-row title-row--gemini">
-              <span class="title-text title-text--gemini">GEMINI</span>
-            </div>
-            <div class="stack stack--gemini" id="geminiSection">
-              <div id="geminiQuotaList" class="stack" hidden></div>
-              <div id="geminiFallback" class="gemini-fallback">
-                <span class="reset-tag-text" id="geminiTodayTag">no quota data</span>
-              </div>
-            </div>
-            <div class="error-banner" id="geminiErrorBanner" hidden>
-              <span class="error-label">GEMINI</span>
-              <span class="error-text" id="geminiErrorText"></span>
-              <button class="error-close no-drag" id="geminiErrorCloseButton" type="button">x</button>
-            </div>
+          <div class="error-banner error-banner--claude" hidden>
+            <span class="error-label">CLAUDE</span>
+            <span class="error-text"></span>
+            <button class="error-close" type="button">x</button>
           </div>
         </div>
-        <div class="pc-strip" id="pcStrip" hidden>
-          <div class="pixel-bar pixel-bar--steel" id="pcCpuBar">
+        <div class="col col--codex" id="codexPanel" hidden>
+          <div class="title-row">
+            <span class="title-text">CODEX</span>
+            <span class="age-tag" hidden></span>
+          </div>
+          <div class="account-tag" hidden></div>
+          <div class="stack"></div>
+          <div class="error-banner" hidden>
+            <span class="error-label">ERROR</span>
+            <span class="error-text"></span>
+            <button class="error-close" type="button">x</button>
+          </div>
+        </div>
+        <div class="col col--gemini" id="geminiPanel" hidden>
+          <div class="title-row">
+            <span class="title-text">GEMINI</span>
+          </div>
+          <div class="stack stack--gemini"></div>
+        </div>
+      </div>
+      <div class="pc-strip" id="pcStrip" hidden>
+        <div class="pc-cell" id="pcCpu">
+          <div class="pixel-bar steel">
             <span class="bar-label">CPU</span>
-            <span class="bar-value">--</span>
-            <div class="bar-progress"><span class="bar-progress-fill bar-progress-fill--steel"></span></div>
+            <span class="bar-value"></span>
+            <div class="bar-progress"><span class="bar-progress-fill"></span></div>
           </div>
-          <div class="pixel-bar pixel-bar--steel" id="pcRamBar">
-            <span class="bar-label">RAM</span>
-            <span class="bar-value">--</span>
-            <div class="bar-progress"><span class="bar-progress-fill bar-progress-fill--steel"></span></div>
-          </div>
-          <div class="pixel-bar pixel-bar--steel" id="pcGpuBar">
-            <span class="bar-label">GPU</span>
-            <span class="pc-temperature" id="pcTemperature"></span>
-            <span class="bar-value">--</span>
-            <div class="bar-progress"><span class="bar-progress-fill bar-progress-fill--steel"></span></div>
-          </div>
-          <div class="pc-users" id="pcUsers"></div>
-          <div class="pc-waiting" id="pcWaiting"></div>
+          <div class="pc-users"></div>
         </div>
-        <section class="settings-panel no-drag" id="settingsPanel" hidden>
-          <div class="settings-row">
-            <label class="settings-label" for="languageSelect" data-i18n="settings.language">Language</label>
-            <select class="settings-input" id="languageSelect">
-              <option value="en">EN</option>
-              <option value="ko">KO</option>
-            </select>
+        <div class="pc-cell" id="pcRam">
+          <div class="pixel-bar steel">
+            <span class="bar-label">RAM</span>
+            <span class="bar-value"></span>
+            <div class="bar-progress"><span class="bar-progress-fill"></span></div>
           </div>
-          <div class="settings-row">
-            <label class="settings-label" for="displayModeSelect" data-i18n="settings.display">Display</label>
-            <select class="settings-input" id="displayModeSelect">
-              <option value="used" data-i18n="settings.displayUsed">USED</option>
-              <option value="left" data-i18n="settings.displayLeft">LEFT</option>
-            </select>
+          <div class="pc-users"></div>
+        </div>
+        <div class="pc-cell" id="pcGpu">
+          <div class="pixel-bar steel">
+            <span class="bar-label">GPU</span>
+            <span class="bar-value" id="pcTemperature"></span>
+            <span class="bar-value"></span>
+            <div class="bar-progress"><span class="bar-progress-fill"></span></div>
           </div>
-          <div class="settings-row">
-            <label class="settings-label" for="claudeSourceSelect" data-i18n="settings.claudeSource">Claude account</label>
-            <select class="settings-input" id="claudeSourceSelect">
-              <option value="auto" data-i18n="settings.claudeSourceAuto">Auto (Orca)</option>
-              <option value="oauth">Claude Code</option>
-              <option value="cookie" data-i18n="settings.claudeSourceCookie">claude.ai login</option>
-            </select>
-          </div>
-          <div class="settings-row">
-            <label class="settings-label" for="refreshSecondsInput" data-i18n="settings.refresh">Refresh(s)</label>
-            <input class="settings-input" id="refreshSecondsInput" type="number" min="10" max="600" />
-          </div>
-          <div class="settings-row">
-            <label class="settings-label" for="uiScaleSelect" data-i18n="settings.uiScale">Font size</label>
-            <select class="settings-input" id="uiScaleSelect">
-              <option value="0.85">Small</option>
-              <option value="1">Medium</option>
-              <option value="1.15">Large</option>
-              <option value="1.3">X-Large</option>
-            </select>
-          </div>
-          <div class="settings-row settings-row--check">
-            <label class="settings-label settings-label--check" for="alertsEnabledInput" data-i18n="settings.alerts">Usage alerts</label>
-            <input id="alertsEnabledInput" type="checkbox" />
-          </div>
-          <div class="settings-row">
-            <label class="settings-label" for="alertThresholdsInput" data-i18n="settings.thresholds">Thresholds</label>
-            <input class="settings-input" id="alertThresholdsInput" type="text" placeholder="30,60,80,90" />
-          </div>
-          <div class="settings-row settings-row--check">
-            <label class="settings-label settings-label--check" for="openOnStartupInput" data-i18n="settings.openAtLogin">Open at login</label>
-            <input id="openOnStartupInput" type="checkbox" />
-          </div>
-          <div class="settings-row settings-row--check">
-            <label class="settings-label settings-label--check" for="showClaudeInput" data-i18n="settings.showClaude">Show Claude</label>
-            <input id="showClaudeInput" type="checkbox" />
-          </div>
-          <div class="settings-row settings-row--check">
-            <label class="settings-label settings-label--check" for="showCodexInput" data-i18n="settings.showCodex">Show Codex</label>
-            <input id="showCodexInput" type="checkbox" />
-          </div>
-          <div class="settings-row settings-row--check">
-            <label class="settings-label settings-label--check" for="showGeminiInput" data-i18n="settings.showGemini">Show Gemini</label>
-            <input id="showGeminiInput" type="checkbox" />
-          </div>
-          <div class="settings-row settings-row--check" id="showPcRow" hidden>
-            <label class="settings-label settings-label--check" for="showPcInput" data-i18n="settings.showPc">Show PC</label>
-            <input id="showPcInput" type="checkbox" />
-          </div>
-          <div class="settings-actions">
-            <button class="settings-btn" id="settingsSaveButton" type="button" data-i18n="settings.save">Save</button>
-            <button class="settings-btn" id="settingsRefreshButton" type="button" data-i18n="settings.refreshNow">Refresh</button>
-          </div>
-          <div class="settings-actions settings-actions--secondary">
-            <button class="settings-btn settings-btn--link" id="claudeLogoutButton" type="button" data-i18n="settings.claudeLogout">Claude Logout</button>
-          </div>
-          <div class="settings-note" data-i18n="settings.autostartNote">Auto-start applies to packaged app.</div>
-        </section>
-      </section>
+          <div class="pc-users"></div>
+        </div>
+        <div class="pc-waiting" id="pcWaiting" hidden></div>
+      </div>
+      <div class="nothing" id="nothing" data-text="nothing" hidden></div>
     </main>
-    <div class="first-run-overlay" id="firstRunOverlay" hidden>
+    <div class="first-run-overlay" id="firstRun" hidden>
       <div class="first-run-modal" id="firstRunModal">
-        <section class="first-run-step" id="firstRunConsent">
-          <h2 class="first-run-title" data-i18n="firstRun.title">AI Usage Widget — first run</h2>
-          <p class="first-run-lede" data-i18n="firstRun.lede">This widget reads your local AI usage data.</p>
-          <p class="first-run-detail" data-i18n="firstRun.detailIntro">On every refresh it reads:</p>
+        <section id="firstRunConsent">
+          <h2 class="first-run-title" data-text="firstRun.title"></h2>
+          <p class="first-run-lede" data-text="firstRun.lede"></p>
+          <p class="first-run-detail" data-text="firstRun.detailIntro"></p>
           <ul class="first-run-list">
-            <li data-i18n-html="firstRun.itemCodex"><code>~/.codex/auth.json</code> (Codex login)</li>
-            <li data-i18n-html="firstRun.itemClaude"><code>~/.claude/.credentials.json</code> (Claude Code login)</li>
-            <li data-i18n="firstRun.itemOrca">if Orca is installed: which account it has selected, and that account's login</li>
+            <li data-html="firstRun.itemCodex"></li>
+            <li data-html="firstRun.itemClaude"></li>
+            <li data-text="firstRun.itemOrca"></li>
           </ul>
-          <p class="first-run-detail" data-i18n="firstRun.detailPromise">These tokens are used only to call the official Claude / Codex usage APIs. They are never sent anywhere else. The widget stores only the claude.ai session (encrypted), and renews an expired Codex login in place.</p>
+          <p class="first-run-detail" data-text="firstRun.detailPromise"></p>
           <div class="first-run-actions">
-            <button class="first-run-btn first-run-btn--secondary" id="firstRunQuitBtn" type="button" data-i18n="firstRun.quit">Quit</button>
-            <button class="first-run-btn first-run-btn--primary" id="firstRunContinueBtn" type="button" data-i18n="firstRun.continue">Continue</button>
+            <button class="first-run-btn first-run-btn--secondary" id="firstRunQuit" type="button" data-text="firstRun.quit"></button>
+            <button class="first-run-btn first-run-btn--primary" id="firstRunContinue" type="button" data-text="firstRun.continue"></button>
           </div>
         </section>
-        <section class="first-run-step" id="firstRunPanels" hidden>
-          <h2 class="first-run-title" data-i18n="firstRun.panelsTitle">Which panels?</h2>
-          <p class="first-run-detail" data-i18n="firstRun.panelsDetail">You can change this later from the gear icon (⚙) on the widget.</p>
+        <section id="firstRunPanels" hidden>
+          <h2 class="first-run-title" data-text="firstRun.panelsTitle"></h2>
+          <p class="first-run-detail" data-text="firstRun.panelsDetail"></p>
           <div class="first-run-actions first-run-actions--stack">
-            <button class="first-run-btn first-run-btn--primary" data-panel-pick="both" type="button" data-i18n="firstRun.bothPanels">Claude + Codex</button>
-            <button class="first-run-btn first-run-btn--secondary" data-panel-pick="claude" type="button" data-i18n="firstRun.claudeOnly">Claude only</button>
-            <button class="first-run-btn first-run-btn--secondary" data-panel-pick="codex" type="button" data-i18n="firstRun.codexOnly">Codex only</button>
+            <button class="first-run-btn first-run-btn--primary" data-panels="claude codex" type="button" data-text="firstRun.bothPanels"></button>
+            <button class="first-run-btn first-run-btn--secondary" data-panels="claude" type="button" data-text="firstRun.claudeOnly"></button>
+            <button class="first-run-btn first-run-btn--secondary" data-panels="codex" type="button" data-text="firstRun.codexOnly"></button>
           </div>
         </section>
       </div>
     </div>
+    <script src="./texts.js"></script>
     <script src="./main.js"></script>
   </body>
-  </html>
+</html>

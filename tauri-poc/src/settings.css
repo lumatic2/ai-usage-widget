@@ -1,0 +1,207 @@
+:root {
+  color-scheme: dark;
+  --line: #2a303c;
+  --text: #eceff5;
+  --text-dim: #9aa3b5;
+}
+
+* {
+  box-sizing: border-box;
+  user-select: none;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+body {
+  margin: 0;
+  background: #14171f;
+  color: var(--text);
+  font: 13px/1.4 "Segoe UI", "Malgun Gothic", sans-serif;
+}
+
+/* The window takes its height from this one. */
+#content {
+  padding: 4px 20px 16px;
+}
+
+section {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+h2 {
+  margin: 0 0 6px;
+  color: var(--text-dim);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 34px;
+}
+
+.panel {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 600;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+/* The boxes themselves are invisible, but still there for the keyboard. */
+.chip,
+.segments label {
+  position: relative;
+  cursor: pointer;
+}
+
+.chip input,
+.segments input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: inherit;
+}
+
+.chip span,
+.segments span {
+  display: block;
+  padding: 3px 10px;
+  color: var(--text-dim);
+  white-space: nowrap;
+  text-align: center;
+}
+
+.chip span {
+  border: 1px solid #3a4252;
+  border-radius: 13px;
+}
+
+.chip input:checked + span {
+  background: var(--top, #dfe4ee);
+  border-color: var(--top, #dfe4ee);
+  color: #14171f;
+}
+
+.segments {
+  display: flex;
+  border: 1px solid #3a4252;
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.segments label + label {
+  border-left: 1px solid #3a4252;
+}
+
+.segments--wide {
+  margin: 4px 0;
+}
+
+.segments--wide label {
+  flex: 1 1 0;
+}
+
+.segments--wide span {
+  padding: 3px 0;
+}
+
+.segments input:checked + span {
+  background: #dfe4ee;
+  color: #14171f;
+}
+
+.chip:hover input:not(:checked, :disabled) + span,
+.segments label:hover input:not(:checked, :disabled) + span {
+  background: #232936;
+  color: var(--text);
+}
+
+.chip input:focus-visible + span,
+.segments input:focus-visible + span {
+  outline: 2px solid #57c2ff;
+  outline-offset: -2px;
+}
+
+.switch {
+  appearance: none;
+  flex: none;
+  position: relative;
+  width: 34px;
+  height: 20px;
+  margin: 0;
+  background: #3a4252;
+  border-radius: 10px;
+  cursor: pointer;
+}
+
+.switch::before {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 14px;
+  height: 14px;
+  background: var(--text);
+  border-radius: 7px;
+}
+
+.switch:checked {
+  background: #2f9e58;
+}
+
+.switch:checked::before {
+  left: 17px;
+}
+
+input:disabled {
+  cursor: default;
+}
+
+.switch:disabled,
+input:disabled + span {
+  opacity: 0.4;
+}
+
+.switch:focus-visible,
+select:focus-visible,
+button:focus-visible {
+  outline: 2px solid #57c2ff;
+  outline-offset: 2px;
+}
+
+select,
+button {
+  padding: 4px 10px;
+  background: #232936;
+  color: var(--text);
+  border: 1px solid #3a4252;
+  border-radius: 6px;
+  font: inherit;
+  cursor: pointer;
+}
+
+button:hover {
+  background: #2f3747;
+}
+
+footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 14px;
+  color: var(--text-dim);
+}

@@ -33,7 +33,13 @@ struct Load {
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 struct Cpu {
     pct: f64,
+    #[serde(default = "logical_cores")]
+    cores: f64,
     top: Vec<User>,
+}
+
+fn logical_cores() -> f64 {
+    std::thread::available_parallelism().map_or(1.0, |cores| cores.get() as f64)
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
@@ -46,6 +52,16 @@ struct Ram {
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 struct Gpu {
     temp: f64,
+    pct: f64,
+    /// Not every program can tell who uses the graphics card.
+    #[serde(default)]
+    top: Vec<GpuUser>,
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+struct GpuUser {
+    who: String,
+    what: String,
     pct: f64,
 }
 
@@ -92,7 +108,7 @@ mod tests {
         let user = serde_json::json!({ "who": "쇼핑몰", "what": "node", "cores": 2.5, "mb": 9216 });
         let mut file = serde_json::json!({
             "t": 1000.4,
-            "cpu": { "pct": 98, "pct_1m": 97, "cores": 32, "top": [user] },
+            "cpu": { "pct": 98, "pct_1m": 97, "cores": 128, "top": [user] },
             "ram": { "used_mb": 71680, "total_mb": 128659, "top": [user] },
             "gpu": { "temp": 60, "pct": 79, "used_mb": 15663, "total_mb": 32607 },
             "waiting": [{ "who": "쇼핑몰", "what": "app-build", "since": 900.0 }]
@@ -100,10 +116,19 @@ mod tests {
         std::fs::write(&path, file.to_string()).unwrap();
         let load = read_at(&path, 1003.0).unwrap().load.unwrap();
         assert_eq!((load.cpu.pct, load.cpu.top[0].who.as_str()), (98.0, "쇼핑몰"));
+        assert_eq!(load.cpu.cores, 128.0);
         assert_eq!((load.ram.top[0].cores, load.ram.top[0].mb), (2.5, 9216.0));
-        assert_eq!((load.gpu.unwrap().temp, load.waiting[0].since), (60.0, 900.0));
+        let gpu = load.gpu.unwrap();
+        assert_eq!((gpu.temp, gpu.top.len(), load.waiting[0].since), (60.0, 0, 900.0));
         // The program has stopped.
         assert_eq!(read_at(&path, 1031.0), Some(Pc { load: None }));
+
+        file["cpu"].as_object_mut().unwrap().remove("cores");
+        file["gpu"]["top"] = serde_json::json!([{ "who": "a", "what": "b", "pct": 58, "mb": 1 }]);
+        std::fs::write(&path, file.to_string()).unwrap();
+        let load = read_at(&path, 1003.0).unwrap().load.unwrap();
+        assert!(load.cpu.cores >= 1.0);
+        assert_eq!(load.gpu.unwrap().top[0].pct, 58.0);
 
         file["gpu"] = serde_json::Value::Null;
         std::fs::write(&path, file.to_string()).unwrap();

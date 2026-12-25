@@ -1,0 +1,10 @@
+/* The colours of the bars. In the settings the same thing has the same colour. */
+.purple { --top: #b388ff; --bottom: #7c4dff; --shine: #ead7ff; --fill: #efe1ff; }
+.teal { --top: #64ffda; --bottom: #1de9b6; --shine: #cbfff5; --fill: #d7fff8; }
+.rose { --top: #ff8fb8; --bottom: #e0447f; --shine: #ffdce9; --fill: #ffe4ee; }
+.green { --top: #55d84c; --bottom: #259b31; --shine: #c8ffb8; --fill: #d6ffc7; }
+.blue { --top: #7ec6ff; --bottom: #2563eb; --shine: #bfdbff; --fill: #dcebff; }
+.steel { --top: #a9b8cf; --bottom: #5f7191; --shine: #e6eefb; --fill: #eef3fb; }
+.gold,
+.steel.is-warm { --top: #ffd34d; --bottom: #e59a00; --shine: #ffe89d; --fill: #ffe7a3; }
+.steel.is-hot { --top: #ff7d6e; --bottom: #cf2a22; --shine: #ffd0c9; --fill: #ffe1dd; }

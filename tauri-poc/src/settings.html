@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>AI Usage Widget</title>
+    <link rel="stylesheet" href="./colors.css" />
+    <link rel="stylesheet" href="./settings.css" />
+  </head>
+  <body>
+    <main id="content">
+      <section>
+        <h2 data-text="settings.shown"></h2>
+        <div class="row">
+          <label class="panel"><input class="switch" type="checkbox" data-setting="showClaude" />Claude</label>
+          <div class="chips" data-of="showClaude">
+            <label class="chip purple"><input type="checkbox" data-part="claudeFiveHour" /><span data-text="settings.fiveHour"></span></label>
+            <label class="chip teal"><input type="checkbox" data-part="claudeWeekly" /><span data-text="settings.weekly"></span></label>
+            <label class="chip rose"><input type="checkbox" data-part="claudeModels" /><span data-text="settings.models"></span></label>
+          </div>
+        </div>
+        <div class="row">
+          <label class="panel"><input class="switch" type="checkbox" data-setting="showCodex" />Codex</label>
+          <div class="chips" data-of="showCodex">
+            <label class="chip gold"><input type="checkbox" data-part="codexFiveHour" /><span data-text="settings.fiveHour"></span></label>
+            <label class="chip green"><input type="checkbox" data-part="codexWeekly" /><span data-text="settings.weekly"></span></label>
+          </div>
+        </div>
+        <div class="row">
+          <label class="panel"><input class="switch" type="checkbox" data-setting="showGemini" />Gemini</label>
+        </div>
+        <div class="row" data-needs="pc">
+          <label class="panel"><input class="switch" type="checkbox" data-setting="showPc" />PC</label>
+          <div class="chips" data-of="showPc">
+            <label class="chip steel"><input type="checkbox" data-part="pcCpu" /><span>CPU</span></label>
+            <label class="chip steel"><input type="checkbox" data-part="pcRam" /><span data-text="settings.ram"></span></label>
+            <label class="chip steel"><input type="checkbox" data-part="pcGpu" /><span>GPU</span></label>
+            <label class="chip steel"><input type="checkbox" data-part="pcWaiting" /><span data-text="settings.waiting"></span></label>
+          </div>
+        </div>
+        <div class="row" data-needs="pc">
+          <span data-text="settings.pcUsers"></span>
+          <div class="segments" data-of="showPc">
+            <label><input type="radio" name="pcUsers" value="0" data-setting="pcUsers" /><span data-text="settings.none"></span></label>
+            <label><input type="radio" name="pcUsers" value="1" data-setting="pcUsers" /><span>1</span></label>
+            <label><input type="radio" name="pcUsers" value="3" data-setting="pcUsers" /><span>3</span></label>
+            <label><input type="radio" name="pcUsers" value="5" data-setting="pcUsers" /><span>5</span></label>
+          </div>
+        </div>
+        <div class="row">
+          <span data-text="settings.alsoShown"></span>
+          <div class="chips">
+            <label class="chip"><input type="checkbox" data-part="account" /><span data-text="settings.account"></span></label>
+            <label class="chip"><input type="checkbox" data-part="reset" /><span data-text="settings.reset"></span></label>
+          </div>
+        </div>
+      </section>
+      <section>
+        <h2 data-text="settings.look"></h2>
+        <div class="row">
+          <span data-text="settings.numbers"></span>
+          <div class="segments">
+            <label><input type="radio" name="displayMode" value="used" data-setting="displayMode" /><span data-text="settings.used"></span></label>
+            <label><input type="radio" name="displayMode" value="left" data-setting="displayMode" /><span data-text="settings.left"></span></label>
+          </div>
+        </div>
+        <div class="row">
+          <span data-text="settings.size"></span>
+          <div class="segments">
+            <label><input type="radio" name="uiScale" value="0.85" data-setting="uiScale" /><span data-text="settings.small"></span></label>
+            <label><input type="radio" name="uiScale" value="1" data-setting="uiScale" /><span data-text="settings.medium"></span></label>
+            <label><input type="radio" name="uiScale" value="1.15" data-setting="uiScale" /><span data-text="settings.large"></span></label>
+            <label><input type="radio" name="uiScale" value="1.3" data-setting="uiScale" /><span data-text="settings.xlarge"></span></label>
+          </div>
+        </div>
+        <div class="row">
+          <span data-text="settings.language"></span>
+          <div class="segments">
+            <label><input type="radio" name="language" value="en" data-setting="language" /><span>English</span></label>
+            <label><input type="radio" name="language" value="ko" data-setting="language" /><span>한국어</span></label>
+          </div>
+        </div>
+        <label class="row">
+          <span data-text="settings.onTop"></span>
+          <input class="switch" type="checkbox" data-setting="alwaysOnTop" />
+        </label>
+      </section>
+      <section>
+        <h2 data-text="settings.alerts"></h2>
+        <div class="segments segments--wide" id="thresholds"></div>
+      </section>
+      <section>
+        <h2 data-text="settings.general"></h2>
+        <label class="row">
+          <span data-text="settings.claudeAccount"></span>
+          <select data-setting="claudeSource">
+            <option value="auto" data-text="settings.sourceAuto"></option>
+            <option value="oauth" data-text="settings.sourceCli"></option>
+            <option value="cookie" data-text="settings.sourceWeb"></option>
+          </select>
+        </label>
+        <div class="row" data-needs="webLogin">
+          <span></span>
+          <button id="signOut" type="button" data-text="settings.signOut"></button>
+        </div>
+        <label class="row">
+          <span data-text="settings.startup"></span>
+          <input class="switch" type="checkbox" data-setting="openOnStartup" />
+        </label>
+      </section>
+      <footer>
+        <span id="version"></span>
+        <button id="quit" type="button" data-text="settings.quit"></button>
+      </footer>
+    </main>
+    <script src="./texts.js"></script>
+    <script src="./settings.js"></script>
+  </body>
+</html>
