@@ -308,15 +308,16 @@ fn detect_permission_error(payload: &serde_json::Value) -> bool {
 }
 
 async fn fetch_json(
+    url: &str,
     token: &str,
-    timeout_ms: u64,
+    timeout: Duration,
     max_retries: u32,
 ) -> Result<serde_json::Value, ClaudeError> {
     let mut attempt = 0;
     loop {
         let req = crate::http_client()
-            .get(USAGE_URL)
-            .timeout(request_timeout(timeout_ms))
+            .get(url)
+            .timeout(timeout)
             .bearer_auth(token)
             .header("anthropic-beta", OAUTH_BETA)
             .header("Accept", "application/json")
@@ -374,7 +375,8 @@ pub async fn fetch_usage(
     if login.is_expired() {
         return Err(ClaudeError::SessionExpired);
     }
-    let payload = fetch_json(&login.access_token, timeout_ms, max_retries).await?;
+    let timeout = request_timeout(timeout_ms);
+    let payload = fetch_json(USAGE_URL, &login.access_token, timeout, max_retries).await?;
     Ok(ClaudeUsage {
         primary: parse_window(payload.get("five_hour")),
         secondary: parse_window(payload.get("seven_day")),
@@ -392,6 +394,25 @@ mod tests {
             "accessToken": token, "organizationUuid": org, "expiresAt": expires_at,
             "accountUuid": format!("user-{token}"), "subscriptionType": "max" } });
         std::fs::write(dir.join(".credentials.json"), body.to_string()).unwrap();
+    }
+
+    #[test]
+    fn answers_of_the_server() {
+        let ask_within = |ms, url: &str| {
+            tauri::async_runtime::block_on(fetch_json(url, "token", Duration::from_millis(ms), 1))
+        };
+        let ask = |answers| ask_within(30_000, &crate::tests::serve(answers));
+        const DOWN: (&str, &str) = ("503 Service Unavailable", "");
+        assert!(ask(&[DOWN, ("200 OK", "{}")]).is_ok());
+        assert!(matches!(ask(&[DOWN, DOWN]), Err(ClaudeError::Failed(Failure::Status(503)))));
+        let silent = ask_within(200, &crate::tests::serve(&[("", "")]));
+        assert!(matches!(silent, Err(ClaudeError::Failed(Failure::TimedOut))));
+        let nowhere = ask_within(30_000, "http://127.0.0.1:0/");
+        assert!(matches!(nowhere, Err(ClaudeError::Failed(Failure::Offline))));
+        // Asked again, the server would refuse for longer. It would be gone by then.
+        let refused = ask(&[("429 Too Many Requests\r\nRetry-After: 90", "")]);
+        assert!(matches!(refused, Err(ClaudeError::RateLimited(wait)) if wait.as_secs() == 90));
+        assert!(matches!(ask(&[("401 Unauthorized", "{}")]), Err(ClaudeError::SessionExpired)));
     }
 
     #[test]

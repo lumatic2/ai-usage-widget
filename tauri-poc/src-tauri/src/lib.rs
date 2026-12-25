@@ -1029,6 +1029,26 @@ pub fn run() {
 mod tests {
     use super::*;
 
+    /// A server on this PC. It answers one request after the other, each with the next
+    /// status (and headers) and body, and is gone after the last one. Without a status it
+    /// lets this request and all later ones wait.
+    pub(crate) fn serve(answers: &'static [(&'static str, &'static str)]) -> String {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for (status, body) in answers {
+                let (mut stream, _) = listener.accept().unwrap();
+                let _ = std::io::Read::read(&mut stream, &mut [0; 4096]);
+                if status.is_empty() {
+                    std::thread::sleep(Duration::from_secs(60));
+                }
+                let length = body.len();
+                let _ = write!(stream, "HTTP/1.1 {status}\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{body}");
+            }
+        });
+        url
+    }
+
     #[test]
     fn a_file_is_never_seen_half_written() {
         let dir = std::env::temp_dir().join(format!("fuel-light-{}", std::process::id()));

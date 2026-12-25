@@ -133,6 +133,7 @@ pub async fn fetch_usage(
     let refresh_token = tokens.refresh_token.unwrap_or_default();
 
     let body = send_with_retries(
+        CHATGPT_USAGE_URL,
         home,
         &access_token,
         &account_id,
@@ -178,6 +179,7 @@ fn plan_name(id: &str) -> String {
 }
 
 async fn send_with_retries(
+    url: &str,
     home: &Path,
     access_token: &str,
     account_id: &str,
@@ -190,7 +192,7 @@ async fn send_with_retries(
     let mut attempt = 0;
     loop {
         let mut req = crate::http_client()
-            .get(CHATGPT_USAGE_URL)
+            .get(url)
             .timeout(timeout)
             .header("Accept", "application/json")
             .header("Authorization", format!("Bearer {token}"))
@@ -318,6 +320,26 @@ mod tests {
     fn fake_jwt(payload: &str) -> String {
         let b64 = |s: &str| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(s);
         format!("{}.{}.{}", b64("{\"alg\":\"RS256\"}"), b64(payload), b64("sig"))
+    }
+
+    #[test]
+    fn answers_of_the_server() {
+        let ask_within = |ms, url: &str| {
+            let timeout = Duration::from_millis(ms);
+            let call = send_with_retries(url, Path::new(""), "token", "", "", timeout, 1);
+            tauri::async_runtime::block_on(call)
+        };
+        let ask = |answers| ask_within(30_000, &crate::tests::serve(answers));
+        const DOWN: (&str, &str) = ("503 Service Unavailable", "");
+        assert!(ask(&[DOWN, ("200 OK", "{}")]).is_ok());
+        assert!(matches!(ask(&[DOWN, DOWN]), Err(CodexError::Failed(Failure::Status(503)))));
+        let silent = ask_within(200, &crate::tests::serve(&[("", "")]));
+        assert!(matches!(silent, Err(CodexError::Failed(Failure::TimedOut))));
+        let nowhere = ask_within(30_000, "http://127.0.0.1:0/");
+        assert!(matches!(nowhere, Err(CodexError::Failed(Failure::Offline))));
+        assert!(matches!(ask(&[("200 OK", "<html>")]), Err(CodexError::Failed(Failure::Other(_)))));
+        // Without a refresh token there is nothing to renew the login with.
+        assert!(matches!(ask(&[("401 Unauthorized", "{}")]), Err(CodexError::SessionExpired)));
     }
 
     #[test]
