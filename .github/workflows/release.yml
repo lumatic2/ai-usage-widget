@@ -15,10 +15,10 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
@@ -28,7 +28,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Cache cargo registry + git
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -36,7 +36,7 @@ jobs:
           key: ${{ runner.os }}-cargo-${{ hashFiles('tauri-poc/src-tauri/Cargo.lock') }}
 
       - name: Cache cargo build target
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: tauri-poc/src-tauri/target
           key: ${{ runner.os }}-cargo-target-${{ hashFiles('tauri-poc/src-tauri/Cargo.lock') }}
@@ -48,7 +48,7 @@ jobs:
         run: npm ci
 
       - name: Tauri build
-        uses: tauri-apps/tauri-action@v0
+        uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
@@ -59,7 +59,7 @@ jobs:
             Windows portable build (unsigned). SmartScreen may flag the first launch — see the README.
 
             ## Artifacts
-            - `*-setup.exe` — NSIS installer (~3 MB)
-            - `*_x64_en-US.msi` — MSI installer (~4 MB)
+            - `*-setup.exe` — NSIS installer (~4 MB)
+            - `*_x64_en-US.msi` — MSI installer (~6 MB)
           releaseDraft: true
           prerelease: false
