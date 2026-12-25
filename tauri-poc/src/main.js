@@ -154,7 +154,7 @@ function renderClaude(claude) {
 function renderCodex(codex) {
   const panel = byId('codexPanel');
   const isOff = !codex.isConfigured || codex.needsLogin;
-  const plan = codex.planType && codex.planType !== 'UNKNOWN' ? ` · ${codex.planType.toLowerCase()}` : '';
+  const plan = codex.plan ? ` · ${codex.plan}` : '';
   const notes = isOff ? [t(codex.isConfigured ? 'codex.expired' : 'codex.notConfigured'), t('codex.runCli')] : undefined;
   renderHeader(panel, { account: codex.accountEmail && codex.accountEmail + plan, ageSeconds: codex.isCached ? codex.ageSeconds : null, error: codex.error });
   panel.querySelector('.stack').replaceChildren(...mainLimits('codex', codex, ['gold', 'green'], { notes, isOld: codex.isCached }));

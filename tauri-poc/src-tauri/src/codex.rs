@@ -34,7 +34,7 @@ const CODEX_OAUTH_CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
 
 #[derive(Debug, Clone)]
 pub struct CodexUsage {
-    pub plan_type: String,
+    pub plan: Option<String>,
     pub account_email: Option<String>,
     pub primary: WindowSlice,
     pub secondary: WindowSlice,
@@ -156,19 +156,39 @@ pub async fn fetch_usage(
     )
     .await?;
 
-    let plan_type = body
-        .get("plan_type")
-        .and_then(|x| x.as_str())
-        .unwrap_or("unknown")
-        .to_uppercase();
+    let plan = body.get("plan_type").and_then(|x| x.as_str()).map(plan_name);
     let (primary, secondary) = parse_windows(body.get("rate_limit"));
 
     Ok(CodexUsage {
-        plan_type,
+        plan,
         account_email,
         primary,
         secondary,
     })
+}
+
+/// What OpenAI calls a plan. Its server has names of its own: "pro" is the middle one of
+/// three. The list is the Codex CLI's (codex-rs/tui/src/subscription.rs).
+fn plan_name(id: &str) -> String {
+    let name = match id {
+        "free" => "Free",
+        "go" => "Go",
+        "plus" => "Plus",
+        "prolite" => "Pro 100",
+        "pro" => "Pro 200",
+        "promax" => "Pro 500",
+        "team" | "self_serve_business_usage_based" => "Business",
+        "self_serve_business_prolite" => "Business Premium",
+        "business" | "enterprise" | "hc" | "ent26" | "enterprise_cbp_usage_based"
+        | "enterprise_cbp_automation" | "hc_consumption" | "law" | "finserv" => "Enterprise",
+        "edu" | "education" => "Edu",
+        "edu_plus" => "Edu Plus",
+        "edu_pro" => "Edu Pro",
+        "sci" => "Academic Researchers",
+        "sci_plus" => "Academic Researchers Plus",
+        _ => return id.replace('_', " "),
+    };
+    name.into()
 }
 
 async fn send_with_retries(
@@ -329,6 +349,12 @@ mod tests {
         assert_eq!(email_from_id_token(&fake_jwt("{\"sub\":\"x\"}")), None);
         assert_eq!(email_from_id_token(&fake_jwt("{\"email\":\"  \"}")), None);
         assert_eq!(email_from_id_token("not-a-jwt"), None);
+    }
+
+    #[test]
+    fn plans_have_the_names_on_the_price_list() {
+        let names = ["prolite", "pro", "promax", "team", "business", "next_plan"].map(plan_name);
+        assert_eq!(names, ["Pro 100", "Pro 200", "Pro 500", "Business", "Enterprise", "next plan"]);
     }
 
     fn used(window: &WindowSlice) -> Option<f64> {

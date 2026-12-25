@@ -98,9 +98,13 @@ struct CredentialsFile {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct OauthAccount {
-    #[serde(rename = "emailAddress")]
     email_address: Option<String>,
+    organization_uuid: Option<String>,
+    /// As Anthropic writes it. Older versions of Claude Code don't save it.
+    plan_display_name: Option<String>,
+    organization_rate_limit_tier: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -141,17 +145,30 @@ impl Login {
         })
     }
 
+    fn account(&self) -> Option<OauthAccount> {
+        let raw = std::fs::read_to_string(&self.account_info).ok()?;
+        serde_json::from_str::<ClaudeJson>(&raw).ok()?.oauth_account
+    }
+
     fn email(&self) -> Option<String> {
-        self.email.clone().or_else(|| {
-            let raw = std::fs::read_to_string(&self.account_info).ok()?;
-            let parsed: ClaudeJson = serde_json::from_str(&raw).ok()?;
-            non_empty(parsed.oauth_account?.email_address)
-        })
+        self.email.clone().or_else(|| non_empty(self.account()?.email_address))
+    }
+
+    /// The plan by its current name. The login itself says "max" for Max and Ultra alike.
+    fn plan(&self) -> Option<String> {
+        let account = self.account().filter(|account| {
+            self.organization_uuid.is_none() || account.organization_uuid == self.organization_uuid
+        });
+        let name = account.and_then(|account| {
+            let is_ultra = account.organization_rate_limit_tier.as_deref() == Some("default_claude_max_20x");
+            non_empty(account.plan_display_name).or_else(|| is_ultra.then(|| "Ultra".into()))
+        });
+        name.or_else(|| self.subscription_type.clone())
     }
 
     /// Email and plan, as shown on the panel.
     pub fn label(&self) -> Option<String> {
-        self.email().map(|email| match &self.subscription_type {
+        self.email().map(|email| match self.plan() {
             Some(plan) => format!("{email} · {plan}"),
             None => email,
         })
@@ -538,6 +555,32 @@ mod tests {
         assert_eq!(b.account_key(), "org-b/user-managed-b");
         assert_eq!(b.label().as_deref(), Some("b@example.com · max"));
         assert!(b.is_expired());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_plan_goes_by_its_current_name() {
+        let root = std::env::temp_dir().join(format!("claude-plan-{}", std::process::id()));
+        write_login(&root.join(".claude"), "a", Some("org-a"), 100);
+        let label = |account: &serde_json::Value| {
+            let info = serde_json::json!({ "oauthAccount": account });
+            std::fs::write(root.join(".claude.json"), info.to_string()).unwrap();
+            resolve_login_in(&root, None).unwrap().label().unwrap()
+        };
+        let mut account = serde_json::json!({
+            "emailAddress": "a@example.com", "organizationUuid": "org-a",
+            "planDisplayName": "Ultra", "organizationRateLimitTier": "default_claude_max_20x"
+        });
+        assert_eq!(label(&account), "a@example.com · Ultra");
+        // Saved by an older version of Claude Code.
+        account["planDisplayName"] = serde_json::Value::Null;
+        assert_eq!(label(&account), "a@example.com · Ultra");
+        account["organizationRateLimitTier"] = "default_claude_max_5x".into();
+        assert_eq!(label(&account), "a@example.com · max");
+        // Another account was signed in when it was saved.
+        account["planDisplayName"] = "Pro".into();
+        account["organizationUuid"] = "org-b".into();
+        assert_eq!(label(&account), "a@example.com · max");
         std::fs::remove_dir_all(&root).unwrap();
     }
 

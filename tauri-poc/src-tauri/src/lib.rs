@@ -108,7 +108,7 @@ struct CodexState {
     /// Age of a cached reading.
     age_seconds: Option<u64>,
     account_email: Option<String>,
-    plan_type: String,
+    plan: Option<String>,
 }
 
 /// `None`: the panel is switched off, so it isn't read.
@@ -521,7 +521,7 @@ async fn fetch_codex_panel(
         }
     };
     if let Some(usage) = usage {
-        panel.plan_type = usage.plan_type;
+        panel.plan = usage.plan;
         panel.primary = usage.primary;
         panel.secondary = usage.secondary;
         panel.account_email = usage.account_email;
