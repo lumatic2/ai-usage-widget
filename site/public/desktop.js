@@ -135,6 +135,7 @@ const app = {
   get_settings: settingsNow,
   get_initial_state: () => limitsAt(now),
   get_pc: () => null,
+  has_orca: () => false,
   update_settings({ partial }) {
     chosen = { ...settingsNow(), ...partial };
     isTouched = true;
@@ -196,10 +197,19 @@ byId('closeSettings').addEventListener('click', () => { settingsWindow.hidden = 
 
 // ---- the sentence for agents
 
+const copyLabel = byId('copy').firstElementChild;
+const copyWord = copyLabel.textContent;
+let copiedTimer;
 byId('copy').addEventListener('click', async ({ currentTarget: button }) => {
-  await navigator.clipboard.writeText(byId('prompt').textContent);
-  const label = button.firstElementChild;
-  const { textContent } = label;
-  label.textContent = button.dataset.done;
-  setTimeout(() => { label.textContent = textContent; }, 2000);
+  const sentence = byId('prompt');
+  try {
+    await navigator.clipboard.writeText(sentence.textContent);
+  } catch {
+    // The browser doesn't allow it. Selected, the sentence can be copied by hand.
+    getSelection().selectAllChildren(sentence);
+    return;
+  }
+  copyLabel.textContent = button.dataset.done;
+  clearTimeout(copiedTimer);
+  copiedTimer = setTimeout(() => { copyLabel.textContent = copyWord; }, 2000);
 });
