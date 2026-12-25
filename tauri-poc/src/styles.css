@@ -1,46 +1,34 @@
-/* Bundled (SIL OFL, see silkscreen-OFL.txt) so startup needs no network.
-   At 10 and 11px its C looks like an O: use 12px, or 9px. */
+/* Everything is drawn on dots of 2px. The fonts are bundled (SIL OFL, see
+   silkscreen-OFL.txt and galmuri-OFL.txt) so startup needs no network; their dots are
+   sharp at multiples of 8px and of 12px. */
 @font-face {
   font-family: "Silkscreen";
-  font-weight: 400;
   src: url("./silkscreen-400.woff2") format("woff2");
 }
 
+/* For small text, in both languages. */
 @font-face {
-  font-family: "Silkscreen";
-  font-weight: 700;
-  src: url("./silkscreen-700.woff2") format("woff2");
-}
-
-/* Silkscreen has no Korean, these two have nothing else (SIL OFL, see galmuri-OFL.txt).
-   This one is as heavy, and sharp at 12px. */
-@font-face {
-  font-family: "Korean";
-  font-weight: 400 700;
-  src: url("./galmuri11-bold-korean.woff2") format("woff2");
-}
-
-/* At 9px its strokes run together. This one is lighter, and sharp at 10px. */
-@font-face {
-  font-family: "Korean 9px";
-  font-weight: 400 700;
-  src: url("./galmuri9-korean.woff2") format("woff2");
-  size-adjust: 111.12%;
+  font-family: "Galmuri";
+  src: url("./galmuri11-bold.woff2") format("woff2");
 }
 
 :root {
   color-scheme: dark;
-  --line: #20242e;
-  --shadow: rgba(0, 0, 0, 0.42);
+  --plate: #171a22;
+  --track: #343a48;
+  /* The widget floats over any window: small text needs a ground of its own. */
+  --glass: rgba(18, 20, 27, 0.88);
   --text: #fbf2e8;
-  --text-dim: #c5beb8;
+  --text-dim: #b3b7c4;
   --warm: #ffd34d;
-  --hot: #ff8475;
-  /* Set by setSmallTextSizes() in main.js. */
+  --hot: #ff7a69;
+  /* Set by setTextSize() in main.js. */
   --text-small: 12px;
-  --text-small-korean: "Korean";
-  --text-tiny: 9px;
-  --text-tiny-korean: "Korean 9px";
+  /* One dot all round. */
+  --outline: drop-shadow(2px 0 var(--plate)) drop-shadow(-2px 0 var(--plate)) drop-shadow(0 2px var(--plate)) drop-shadow(0 -2px var(--plate));
+  /* A corner of one dot, and one of two. */
+  --corner: polygon(0 2px, 2px 2px, 2px 0, calc(100% - 2px) 0, calc(100% - 2px) 2px, 100% 2px, 100% calc(100% - 2px), calc(100% - 2px) calc(100% - 2px), calc(100% - 2px) 100%, 2px 100%, 2px calc(100% - 2px), 0 calc(100% - 2px));
+  --corner-large: polygon(0 4px, 2px 4px, 2px 2px, 4px 2px, 4px 0, calc(100% - 4px) 0, calc(100% - 4px) 2px, calc(100% - 2px) 2px, calc(100% - 2px) 4px, 100% 4px, 100% calc(100% - 4px), calc(100% - 2px) calc(100% - 4px), calc(100% - 2px) calc(100% - 2px), calc(100% - 4px) calc(100% - 2px), calc(100% - 4px) 100%, 4px 100%, 4px calc(100% - 2px), 2px calc(100% - 2px), 2px calc(100% - 4px), 0 calc(100% - 4px));
 }
 
 * {
@@ -56,13 +44,46 @@ body {
   margin: 0;
   overflow: hidden;
   background: transparent;
-  font-family: "Silkscreen", var(--text-small-korean), Consolas, monospace;
+  color: var(--text);
+  /* Lower lines would cut off the feet of g and p. */
+  font: var(--text-small)/calc(4 / 3) "Galmuri", monospace;
+}
+
+/* Windows blurs the sides of letters. Where the dots are whole pixels, see setTextSize()
+   in main.js, this cuts the blur off again. Not for a text with a ground of its own. */
+.is-whole {
+  --crisp-small: var(--crisp);
+}
+
+.is-whole,
+.is-half {
+  --crisp: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='f' color-interpolation-filters='sRGB'%3E%3CfeComponentTransfer%3E%3CfeFuncA type='discrete' tableValues='0 0 1'/%3E%3C/feComponentTransfer%3E%3C/filter%3E%3C/svg%3E#f");
+}
+
+.pc-user,
+.error-text,
+.tag > span,
+.first-run :is(h2, p, ul),
+button > span {
+  filter: var(--crisp-small, none);
+}
+
+button {
+  border: 0;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+img {
+  display: block;
+  image-rendering: pixelated;
 }
 
 /* The window takes its height from this one, see fitWindow() in main.js. */
 .widget {
   position: relative;
-  padding: 16px 20px 24px;
+  padding: 16px 20px;
 }
 
 .resize-handle {
@@ -79,32 +100,27 @@ body {
 
 .card-actions {
   position: absolute;
-  top: 12px;
-  right: 18px;
+  top: 16px;
+  right: 20px;
   z-index: 2;
   display: flex;
   gap: 6px;
 }
 
 .card-actions button {
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border: 0;
-  background: rgba(18, 19, 25, 0.84);
-  color: #f7ead8;
-  font: 16px/1 "Segoe UI Symbol", sans-serif;
-  cursor: pointer;
-  clip-path: polygon(4px 0, calc(100% - 4px) 0, 100% 4px, 100% calc(100% - 4px), calc(100% - 4px) 100%, 4px 100%, 0 calc(100% - 4px), 0 4px);
+  padding: 4px;
+  background: var(--glass);
+  clip-path: var(--corner-large);
 }
 
 .card-actions button:hover {
-  background: rgba(18, 19, 25, 0.95);
+  background: #2b303d;
 }
 
 .two-col {
   display: flex;
-  gap: 16px;
+  /* 12 to 17px: what leaves two or three columns of whole pixels. */
+  gap: calc(12px + mod(-100%, 6px));
   align-items: flex-start;
 }
 
@@ -117,16 +133,21 @@ body {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin: 0 0 12px 14px;
+  height: 32px;
+  margin-bottom: 8px;
+}
+
+.title-text,
+.bar-label,
+.bar-value {
+  font-family: "Silkscreen", "Galmuri", monospace;
 }
 
 .title-text {
-  color: var(--text);
-  font-size: 34px;
-  line-height: 1;
-  -webkit-text-stroke: 4px var(--line);
-  paint-order: stroke fill;
-  text-shadow: 3px 3px 0 rgba(0, 0, 0, 0.55);
+  margin-left: 2px;
+  font-size: 32px;
+  line-height: 32px;
+  filter: var(--crisp,) var(--outline) drop-shadow(2px 2px rgba(0, 0, 0, 0.5));
 }
 
 .title-text--claude {
@@ -137,131 +158,120 @@ body {
   opacity: 0.45;
 }
 
-/* The widget floats over any window: small text needs a ground of its own, and what
-   is off or old must not let the window through. */
-.account-tag,
-.age-tag,
-.reset-tag,
-.pc-users,
-.pc-waiting,
-.no-quota,
-.nothing {
-  background: rgba(18, 19, 25, 0.84);
-}
-
-.account-tag,
-.age-tag,
-.pc-waiting,
-.no-quota,
-.nothing {
+.tag {
   width: fit-content;
-  padding: 2px 7px;
-  clip-path: polygon(3px 0, calc(100% - 3px) 0, 100% 3px, 100% calc(100% - 3px), calc(100% - 3px) 100%, 3px 100%, 0 calc(100% - 3px), 0 3px);
+  max-width: 100%;
+  padding: 1px 6px;
+  background: var(--glass);
+  color: var(--text-dim);
+  clip-path: var(--corner-large);
 }
 
-.account-tag {
-  margin: -10px 0 8px 11px;
-  max-width: calc(100% - 22px);
-  font-size: var(--text-small);
-  color: var(--text-dim);
-  white-space: nowrap;
+.tag > span {
+  display: block;
   overflow: hidden;
+  white-space: nowrap;
   text-overflow: ellipsis;
 }
 
-.age-tag {
-  padding: 2px 5px;
-  font-size: var(--text-small);
+.tag--warm {
   color: #ffb86c;
-  white-space: nowrap;
 }
+
+.account-tag {
+  margin: -4px 0 8px;
+}
+
+/* ---- a limit: what it is, a gauge with its name and its reset on it, how much */
 
 .stack {
+  display: grid;
+  gap: 8px;
+}
+
+.bar {
   display: flex;
-  flex-direction: column;
-  gap: 34px;
+  height: 56px;
+  padding: 4px 0 4px 4px;
+  background: var(--plate);
+  clip-path: var(--corner-large);
 }
 
-.no-reset .stack {
-  gap: 18px;
-}
-
-/* ---- a bar */
-
-.pixel-card-wrap {
-  position: relative;
-}
-
-.pixel-bar {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  min-height: 74px;
-  padding: 0 14px 12px;
-  background: linear-gradient(180deg, var(--top) 0%, var(--bottom) 100%);
-  border: 4px solid #1b2028;
-  clip-path: polygon(10px 0, calc(100% - 10px) 0, 100% 10px, 100% calc(100% - 10px), calc(100% - 10px) 100%, 10px 100%, 0 calc(100% - 10px), 0 10px);
-}
-
-.pixel-bar::before {
-  content: "";
-  position: absolute;
-  inset: 4px 4px auto 4px;
-  height: 42%;
-  background: linear-gradient(180deg, var(--shine) 0%, rgba(255, 255, 255, 0) 100%);
-  clip-path: polygon(8px 0, calc(100% - 8px) 0, 100% 8px, 100% calc(100% - 8px), calc(100% - 8px) 100%, 8px 100%, 0 calc(100% - 8px), 0 8px);
-  opacity: 0.32;
-}
-
-.pixel-bar--disabled {
-  filter: saturate(0.35) brightness(0.65);
-}
-
-.pixel-bar--stale {
-  filter: saturate(0.6) brightness(0.78);
-}
-
-.bar-left {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 16px;
+.bar-icon,
+.gauge-fill {
+  --edge: 4px;
+  background: linear-gradient(var(--light) 2px, var(--main) 2px calc(100% - var(--edge)), var(--dark) calc(100% - var(--edge)));
 }
 
 .bar-icon {
-  width: 38px;
-  height: 38px;
-  image-rendering: pixelated;
-  filter: drop-shadow(2px 2px 0 rgba(0, 0, 0, 0.18));
+  flex: none;
+  width: 48px;
+  height: 48px;
+  margin-right: 4px;
+  padding: 8px;
+  clip-path: var(--corner);
 }
 
-.bar-label,
-.bar-value {
+.gauge {
   position: relative;
-  color: var(--text);
-  text-shadow: 3px 3px 0 rgba(0, 0, 0, 0.2);
+  flex: 1;
+  min-width: 0;
+  background: var(--track);
+  clip-path: var(--corner);
+}
+
+.gauge-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  box-shadow: inset -2px 0 var(--light);
+}
+
+/* On the gauge, so with an outline. */
+.bar-label,
+.bar-reset,
+.pc-bar .bar-value {
+  position: relative;
+  filter: var(--crisp,) var(--outline);
 }
 
 .bar-label {
-  font-size: 26px;
-  line-height: 1;
-  letter-spacing: -0.02em;
+  font-size: 16px;
+  line-height: 16px;
+}
+
+.bar .bar-label {
+  display: block;
+  margin: 4px 0 0 8px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.bar .bar-label:last-child {
+  margin-top: 14px;
+}
+
+.bar-reset {
+  display: block;
+  margin: 6px 0 0 10px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  filter: var(--crisp-small,) drop-shadow(1px 0 var(--plate)) drop-shadow(-1px 0 var(--plate)) drop-shadow(0 1px var(--plate)) drop-shadow(0 -1px var(--plate));
 }
 
 .bar-value {
-  min-width: 96px;
-  height: 42px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 24px;
-  line-height: 1;
+  filter: var(--crisp, none);
+}
+
+.bar > .bar-value {
+  align-self: center;
+  width: 104px;
+  font-size: 32px;
+  line-height: 32px;
+  letter-spacing: -2px;
+  text-align: center;
   white-space: nowrap;
-  background: linear-gradient(180deg, rgba(24, 27, 35, 0.96) 0%, rgba(34, 38, 48, 0.96) 100%);
-  border: 3px solid rgba(20, 21, 27, 0.96);
-  clip-path: polygon(8px 0, calc(100% - 8px) 0, 100% 8px, 100% calc(100% - 8px), calc(100% - 8px) 100%, 8px 100%, 0 calc(100% - 8px), 0 8px);
-  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.06), inset 0 -3px 0 rgba(0, 0, 0, 0.28);
 }
 
 .bar-value.is-warm {
@@ -272,144 +282,92 @@ body {
   color: var(--hot);
 }
 
-.bar-progress {
-  position: absolute;
-  left: 12px;
-  right: 12px;
-  bottom: 8px;
-  height: 8px;
-  background: rgba(19, 20, 26, 0.45);
-  border: 2px solid rgba(18, 19, 25, 0.75);
-  clip-path: polygon(4px 0, calc(100% - 4px) 0, 100% 4px, 100% calc(100% - 4px), calc(100% - 4px) 100%, 4px 100%, 0 calc(100% - 4px), 0 4px);
-  overflow: hidden;
+.bar.is-old {
+  filter: saturate(0.6) brightness(0.78);
 }
 
-.bar-progress-fill {
-  display: block;
-  height: 100%;
-  width: 0;
-  background: linear-gradient(180deg, var(--fill) 0%, var(--fill) 45%, var(--top) 45%, var(--bottom) 100%);
+.bar.is-off .bar-icon,
+.pc-cell.is-off .bar-icon {
+  filter: saturate(0.2) brightness(0.65);
 }
 
-.reset-tag {
-  position: absolute;
-  right: 16px;
-  bottom: -16px;
-  min-height: 20px;
-  min-width: 128px;
-  display: inline-flex;
-  align-items: center;
-  padding: 0 10px;
-  border: 2px solid rgba(26, 29, 36, 0.82);
-  clip-path: polygon(6px 0, calc(100% - 6px) 0, 100% 6px, 100% calc(100% - 6px), calc(100% - 6px) 100%, 6px 100%, 0 calc(100% - 6px), 0 6px);
-}
-
-.reset-tag-text {
-  font-size: var(--text-small);
-  white-space: nowrap;
-  line-height: 1;
-  color: #fff4e8;
-  text-shadow: 2px 2px 0 rgba(0, 0, 0, 0.18);
-}
-
-/* Compact Gemini cards: 3 of them take the room of 2 Codex cards. */
-.stack--gemini { gap: 12px; }
-.stack--gemini .pixel-bar { min-height: 46px; padding-left: 12px; padding-right: 12px; }
-.stack--gemini .bar-icon { width: 22px; height: 22px; }
-.stack--gemini .bar-label { font-size: 14px; }
-.stack--gemini .bar-value { min-width: 56px; height: 26px; font-size: 14px; }
-.stack--gemini .bar-progress { left: 8px; right: 8px; bottom: 5px; height: 5px; }
-.stack--gemini .reset-tag { min-height: 14px; min-width: 96px; right: 12px; bottom: -10px; padding: 0 6px; }
-.stack--gemini .reset-tag-text { font-size: var(--text-tiny); font-family: "Silkscreen", var(--text-tiny-korean), monospace; }
-
-.no-quota {
-  margin-left: 15px;
-}
-
-.no-quota,
-.nothing {
-  font-size: var(--text-small);
-  color: var(--text-dim);
+.bar.is-off > .bar-value {
+  visibility: hidden;
 }
 
 /* ---- the PC's load, below the panels */
 
 .pc-strip {
+  container-type: inline-size;
   display: flex;
   flex-wrap: wrap;
-  gap: 14px 16px;
-  padding-top: 34px;
+  gap: 8px calc(12px + mod(-100%, 6px));
+  margin-top: 16px;
 }
 
-.no-reset .pc-strip {
-  padding-top: 18px;
+/* Without a panel the buttons need the room of a title. */
+.two-col:not(:has(> :not([hidden]))) {
+  height: 24px;
 }
 
 /* Below a single panel two next to each other, and the third takes the next row. */
 .pc-cell {
-  flex: 1 1 165px;
-  container-type: inline-size;
+  flex: 1 1 170px;
+  min-width: 0;
+  padding: 4px;
+  background: var(--plate);
+  clip-path: var(--corner-large);
 }
 
-.pc-strip .pixel-bar {
-  z-index: 1;
+.pc-bar {
+  display: flex;
+  height: 32px;
+}
+
+.pc-bar .bar-icon,
+.pc-bar .gauge-fill {
+  --edge: 2px;
+}
+
+.pc-bar .bar-icon {
+  width: 32px;
+  height: 32px;
+  padding: 4px;
+}
+
+.pc-bar .gauge {
+  display: flex;
+  align-items: center;
   gap: 6px;
-  min-height: 54px;
-  padding: 0 10px 13px 11px;
+  padding: 0 8px;
 }
 
-.pc-strip .bar-label,
-.pc-strip .bar-value {
-  font-size: 16px;
-}
-
-.pc-strip .bar-label {
+.pc-bar .bar-label {
   margin-right: auto;
-  text-shadow: 2px 2px 0 rgba(0, 0, 0, 0.45);
 }
 
-.pc-strip .bar-value {
-  min-width: 56px;
-  height: 28px;
-  padding: 0 7px;
+.pc-bar .bar-value {
+  font-size: 16px;
+  line-height: 16px;
+  white-space: nowrap;
 }
 
-.pc-strip .bar-progress {
-  bottom: 4px;
+/* The gauge may have the same colour. */
+.pc-bar .bar-value:is(.is-warm, .is-hot) {
+  filter: var(--crisp,) var(--outline) var(--outline);
 }
 
-@container (width < 200px) {
-  .pc-strip .bar-label,
-  .pc-strip .bar-value {
-    font-size: 14px;
+/* Below a single panel the names and numbers need the room. */
+@container (width < 680px) {
+  .pc-bar .bar-icon {
+    display: none;
   }
-
-  .pc-strip .bar-value {
-    min-width: 50px;
-    padding: 0 4px;
-  }
-}
-
-/* Comes out from under the bar. */
-.pc-users {
-  display: grid;
-  gap: 4px;
-  margin-top: -10px;
-  padding: 16px 9px 7px;
-  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 6px), calc(100% - 6px) 100%, 6px 100%, 0 calc(100% - 6px));
-}
-
-.pc-users:empty {
-  display: none;
 }
 
 .pc-user {
   display: flex;
   gap: 8px;
-  min-width: 0;
-  font-size: var(--text-small);
-  line-height: 15px;
-  color: var(--text);
+  margin: 4px 8px 0;
   white-space: nowrap;
 }
 
@@ -420,7 +378,7 @@ body {
   display: flex;
   flex-wrap: wrap;
   column-gap: 8px;
-  height: 15px;
+  height: 1lh;
   overflow: hidden;
 }
 
@@ -436,156 +394,115 @@ body {
 
 .pc-what {
   flex: 1 1 40px;
-  color: #b8b1ac;
+  color: var(--text-dim);
 }
 
 /* The margin keeps everything else out of its row. */
 .pc-waiting {
   flex: none;
-  width: max-content;
-  max-width: 100%;
   margin-right: 100%;
-  font-size: var(--text-small);
-  line-height: 15px;
-  color: #ffb86c;
 }
 
 /* ---- what went wrong */
 
 .error-banner {
-  margin-top: 26px;
-  min-height: 34px;
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 10px;
-  background: rgba(25, 12, 12, 0.82);
-  border: 3px solid #6f1d1d;
-  clip-path: polygon(6px 0, calc(100% - 6px) 0, 100% 6px, 100% calc(100% - 6px), calc(100% - 6px) 100%, 6px 100%, 0 calc(100% - 6px), 0 6px);
-}
-
-.error-banner--claude {
-  background: rgba(19, 12, 29, 0.84);
-  border-color: #50327d;
-}
-
-.error-label {
-  color: #ffd0d0;
-  font-size: var(--text-small);
-  line-height: 1;
+  margin-top: 8px;
+  padding: 4px 4px 4px 10px;
+  background: #4d1a20;
+  color: #ffdcd6;
+  clip-path: var(--corner-large);
 }
 
 .error-text {
-  flex: 1 1 auto;
-  color: #ffeaea;
-  font-size: var(--text-small);
-  line-height: 1.2;
-  white-space: nowrap;
+  flex: 1;
   overflow: hidden;
+  white-space: nowrap;
   text-overflow: ellipsis;
 }
 
 .error-close {
-  border: 0;
-  background: rgba(60, 20, 20, 0.75);
-  color: #ffdada;
-  font-family: inherit;
-  font-size: var(--text-small);
-  line-height: 1;
-  padding: 4px 9px;
-  cursor: pointer;
-  clip-path: polygon(4px 0, calc(100% - 4px) 0, 100% 4px, 100% calc(100% - 4px), calc(100% - 4px) 100%, 4px 100%, 0 calc(100% - 4px), 0 4px);
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  background: #7a2a31;
+  clip-path: var(--corner);
 }
 
 .error-close:hover {
-  background: rgba(90, 24, 24, 0.88);
+  background: #97363e;
 }
 
 /* ---- first run */
 
-.first-run-overlay {
+.first-run {
   position: fixed;
   inset: 0;
   z-index: 4;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  display: grid;
+  place-items: center;
   background: rgba(10, 12, 18, 0.92);
 }
 
 .first-run-modal {
   width: min(380px, calc(100% - 24px));
-  background: #1a1d27;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  padding: 18px 18px 14px;
-  color: var(--text);
-  font: 11px/1.45 Consolas, "Malgun Gothic", sans-serif;
+  padding: 20px;
+  background: #232734;
+  line-height: 18px;
+  word-break: keep-all;
+  clip-path: var(--corner-large);
 }
 
-.first-run-title {
-  margin: 0 0 8px;
-  font: 700 13px/1.45 "Silkscreen", var(--text-small-korean), monospace;
-  letter-spacing: 0.5px;
+.first-run h2 {
+  margin: 0 0 12px;
+  color: var(--warm);
+  font-size: inherit;
 }
 
-.first-run-lede {
+.first-run p,
+.first-run ul {
   margin: 0 0 10px;
-  font-weight: 600;
 }
 
-.first-run-detail {
-  margin: 0 0 8px;
-  color: #c9c2b6;
+.first-run ul {
+  padding-left: 14px;
 }
 
-.first-run-list {
-  margin: 0 0 10px;
-  padding-left: 16px;
-  color: #c9c2b6;
-}
-
-.first-run-list code {
-  font-family: Consolas, monospace;
-  font-size: 10px;
-  background: #0f1118;
-  padding: 1px 4px;
-  border-radius: 3px;
+.first-run code {
+  color: var(--text-dim);
+  font: inherit;
 }
 
 .first-run-actions {
   display: flex;
-  gap: 8px;
   justify-content: flex-end;
-  margin-top: 14px;
+  gap: 8px;
+  margin-top: 16px;
 }
 
 .first-run-actions--stack {
   flex-direction: column;
-  gap: 6px;
 }
 
-.first-run-btn {
-  font-family: "Silkscreen", var(--text-small-korean), monospace;
-  font-size: var(--text-small);
-  letter-spacing: 0.5px;
-  padding: 7px 14px;
-  border-radius: 4px;
-  border: 1px solid var(--line);
-  cursor: pointer;
+.first-run-actions button {
+  min-height: 32px;
+  padding: 0 16px;
+  background: #3a4052;
+  clip-path: var(--corner-large);
 }
 
-.first-run-btn--primary {
-  background: #57c2ff;
-  color: #141416;
-  border-color: #1784d1;
+.first-run-actions .is-first {
+  background: var(--warm);
+  color: #1a1230;
 }
 
-.first-run-btn--secondary {
-  background: transparent;
-  color: var(--text);
+.first-run-actions button:hover {
+  filter: brightness(1.12);
 }
 
-.first-run-btn:hover {
-  filter: brightness(1.1);
+:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: -4px;
 }

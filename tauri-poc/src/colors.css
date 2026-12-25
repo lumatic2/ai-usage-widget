@@ -1,10 +1,11 @@
-/* The colours of the bars. In the settings the same thing has the same colour. */
-.purple { --top: #b388ff; --bottom: #7c4dff; --shine: #ead7ff; --fill: #efe1ff; }
-.teal { --top: #64ffda; --bottom: #1de9b6; --shine: #cbfff5; --fill: #d7fff8; }
-.rose { --top: #ff8fb8; --bottom: #e0447f; --shine: #ffdce9; --fill: #ffe4ee; }
-.green { --top: #55d84c; --bottom: #259b31; --shine: #c8ffb8; --fill: #d6ffc7; }
-.blue { --top: #7ec6ff; --bottom: #2563eb; --shine: #bfdbff; --fill: #dcebff; }
-.steel { --top: #a9b8cf; --bottom: #5f7191; --shine: #e6eefb; --fill: #eef3fb; }
+/* The colours of the bars, each with its lit and its shaded edge. In the settings the
+   same thing has the same colour. */
+.purple { --light: #d3bbff; --main: #9468ff; --dark: #6a3de0; }
+.teal { --light: #b4fbea; --main: #2ed3b0; --dark: #149a82; }
+.rose { --light: #ffc4d9; --main: #f0659a; --dark: #bf3a70; }
+.green { --light: #c6f7b6; --main: #48c042; --dark: #2a8a31; }
+.blue { --light: #c3e0ff; --main: #4b95f5; --dark: #2563c9; }
+.steel { --light: #dfe7f5; --main: #8596b3; --dark: #5a6a88; }
 .gold,
-.steel.is-warm { --top: #ffd34d; --bottom: #e59a00; --shine: #ffe89d; --fill: #ffe7a3; }
-.steel.is-hot { --top: #ff7d6e; --bottom: #cf2a22; --shine: #ffd0c9; --fill: #ffe1dd; }
+.steel.is-warm { --light: #ffeaa6; --main: #f7b52c; --dark: #c47c06; }
+.steel.is-hot { --light: #ffc9c1; --main: #ee5546; --dark: #b32a20; }

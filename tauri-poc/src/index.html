@@ -12,97 +12,91 @@
       <div class="resize-handle resize-handle--w" data-resize="West"></div>
       <div class="resize-handle resize-handle--e" data-resize="East"></div>
       <div class="card-actions">
-        <button id="settingsButton" type="button" data-title="button.settings">⚙</button>
-        <button id="hideButton" type="button" data-title="button.hide">–</button>
+        <button id="settingsButton" type="button" data-title="button.settings"><img src="./icon-gear.svg" width="24" height="24" alt="" /></button>
+        <button id="hideButton" type="button" data-title="button.hide"><img src="./icon-hide.svg" width="24" height="24" alt="" /></button>
       </div>
       <div class="two-col">
-        <div class="col col--claude" id="claudePanel" hidden>
+        <div class="col" id="claudePanel" hidden>
           <div class="title-row">
             <span class="title-text title-text--claude">CLAUDE</span>
-            <span class="age-tag" hidden></span>
+            <div class="tag tag--warm age-tag" hidden><span></span></div>
           </div>
-          <div class="account-tag" hidden></div>
-          <div class="stack"></div>
-          <div class="error-banner error-banner--claude" hidden>
-            <span class="error-label">CLAUDE</span>
-            <span class="error-text"></span>
-            <button class="error-close" type="button">x</button>
-          </div>
-        </div>
-        <div class="col col--codex" id="codexPanel" hidden>
-          <div class="title-row">
-            <span class="title-text">CODEX</span>
-            <span class="age-tag" hidden></span>
-          </div>
-          <div class="account-tag" hidden></div>
+          <div class="tag account-tag" hidden><span></span></div>
           <div class="stack"></div>
           <div class="error-banner" hidden>
-            <span class="error-label">ERROR</span>
             <span class="error-text"></span>
-            <button class="error-close" type="button">x</button>
+            <button class="error-close" type="button"><span>×</span></button>
           </div>
         </div>
-        <div class="col col--gemini" id="geminiPanel" hidden>
+        <div class="col" id="codexPanel" hidden>
+          <div class="title-row">
+            <span class="title-text">CODEX</span>
+            <div class="tag tag--warm age-tag" hidden><span></span></div>
+          </div>
+          <div class="tag account-tag" hidden><span></span></div>
+          <div class="stack"></div>
+          <div class="error-banner" hidden>
+            <span class="error-text"></span>
+            <button class="error-close" type="button"><span>×</span></button>
+          </div>
+        </div>
+        <div class="col" id="geminiPanel" hidden>
           <div class="title-row">
             <span class="title-text">GEMINI</span>
           </div>
-          <div class="stack stack--gemini"></div>
+          <div class="stack"></div>
         </div>
       </div>
       <div class="pc-strip" id="pcStrip" hidden>
-        <div class="pc-cell" id="pcCpu">
-          <div class="pixel-bar steel">
-            <span class="bar-label">CPU</span>
-            <span class="bar-value"></span>
-            <div class="bar-progress"><span class="bar-progress-fill"></span></div>
+        <div class="pc-cell steel" id="pcCpu">
+          <div class="pc-bar">
+            <img class="bar-icon" src="./icon-cpu.svg" alt="" />
+            <div class="gauge"><div class="gauge-fill"></div><span class="bar-label">CPU</span><span class="bar-value"></span></div>
           </div>
           <div class="pc-users"></div>
         </div>
-        <div class="pc-cell" id="pcRam">
-          <div class="pixel-bar steel">
-            <span class="bar-label">RAM</span>
-            <span class="bar-value"></span>
-            <div class="bar-progress"><span class="bar-progress-fill"></span></div>
+        <div class="pc-cell steel" id="pcRam">
+          <div class="pc-bar">
+            <img class="bar-icon" src="./icon-ram.svg" alt="" />
+            <div class="gauge"><div class="gauge-fill"></div><span class="bar-label">RAM</span><span class="bar-value"></span></div>
           </div>
           <div class="pc-users"></div>
         </div>
-        <div class="pc-cell" id="pcGpu">
-          <div class="pixel-bar steel">
-            <span class="bar-label">GPU</span>
-            <span class="bar-value" id="pcTemperature"></span>
-            <span class="bar-value"></span>
-            <div class="bar-progress"><span class="bar-progress-fill"></span></div>
+        <div class="pc-cell steel" id="pcGpu">
+          <div class="pc-bar">
+            <img class="bar-icon" src="./icon-gpu.svg" alt="" />
+            <div class="gauge"><div class="gauge-fill"></div><span class="bar-label">GPU</span><span class="bar-value" id="pcTemperature"></span><span class="bar-value"></span></div>
           </div>
           <div class="pc-users"></div>
         </div>
-        <div class="pc-waiting" id="pcWaiting" hidden></div>
+        <div class="tag tag--warm pc-waiting" id="pcWaiting" hidden><span></span></div>
       </div>
-      <div class="nothing" id="nothing" data-text="nothing" hidden></div>
+      <div class="tag" id="nothing" hidden><span data-text="nothing"></span></div>
     </main>
-    <div class="first-run-overlay" id="firstRun" hidden>
+    <div class="first-run" id="firstRun" hidden>
       <div class="first-run-modal" id="firstRunModal">
         <section id="firstRunConsent">
-          <h2 class="first-run-title" data-text="firstRun.title"></h2>
-          <p class="first-run-lede" data-text="firstRun.lede"></p>
-          <p class="first-run-detail" data-text="firstRun.detailIntro"></p>
-          <ul class="first-run-list">
+          <h2 data-text="firstRun.title"></h2>
+          <p data-text="firstRun.lede"></p>
+          <p data-text="firstRun.detailIntro"></p>
+          <ul>
             <li data-html="firstRun.itemCodex"></li>
             <li data-html="firstRun.itemClaude"></li>
             <li data-text="firstRun.itemOrca"></li>
           </ul>
-          <p class="first-run-detail" data-text="firstRun.detailPromise"></p>
+          <p data-text="firstRun.detailPromise"></p>
           <div class="first-run-actions">
-            <button class="first-run-btn first-run-btn--secondary" id="firstRunQuit" type="button" data-text="firstRun.quit"></button>
-            <button class="first-run-btn first-run-btn--primary" id="firstRunContinue" type="button" data-text="firstRun.continue"></button>
+            <button id="firstRunQuit" type="button"><span data-text="firstRun.quit"></span></button>
+            <button class="is-first" id="firstRunContinue" type="button"><span data-text="firstRun.continue"></span></button>
           </div>
         </section>
         <section id="firstRunPanels" hidden>
-          <h2 class="first-run-title" data-text="firstRun.panelsTitle"></h2>
-          <p class="first-run-detail" data-text="firstRun.panelsDetail"></p>
+          <h2 data-text="firstRun.panelsTitle"></h2>
+          <p data-text="firstRun.panelsDetail"></p>
           <div class="first-run-actions first-run-actions--stack">
-            <button class="first-run-btn first-run-btn--primary" data-panels="claude codex" type="button" data-text="firstRun.bothPanels"></button>
-            <button class="first-run-btn first-run-btn--secondary" data-panels="claude" type="button" data-text="firstRun.claudeOnly"></button>
-            <button class="first-run-btn first-run-btn--secondary" data-panels="codex" type="button" data-text="firstRun.codexOnly"></button>
+            <button class="is-first" data-panels="claude codex" type="button"><span data-text="firstRun.bothPanels"></span></button>
+            <button data-panels="claude" type="button"><span data-text="firstRun.claudeOnly"></span></button>
+            <button data-panels="codex" type="button"><span data-text="firstRun.codexOnly"></span></button>
           </div>
         </section>
       </div>

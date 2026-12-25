@@ -12,7 +12,7 @@ let pc;
 
 // ---- small helpers
 
-function element(tag, className, text = '') {
+function element(tag, className = '', text = '') {
   const created = document.createElement(tag);
   created.className = className;
   created.textContent = text;
@@ -32,14 +32,19 @@ function setLevel(target, value, warm = 70, hot = 90) {
   target.classList.toggle('is-hot', value >= hot);
 }
 
+// In whole dots.
+function setGauge(gauge, percent) {
+  gauge.querySelector('.gauge-fill').style.width = `round(${Math.min(100, percent ?? 0)}%, 2px)`;
+}
+
 // ---- limits
 
 // A panel whose limits aren't known yet.
 const UNREAD = { isConfigured: true, scoped: [], quotas: [] };
 
-// `used` and `resetIn` (seconds) are null while unknown; `note` replaces the time to
-// the reset.
-function limitCard({ color, icon, label, used, resetIn, note, isOff, isOld }) {
+// `used` and `resetIn` (seconds) are null while unknown; `note` says why there are no
+// numbers.
+function limitBar({ color, icon, label, used, resetIn, note, isOld }) {
   const isKnown = Number.isFinite(used);
   const percent = isKnown ? Math.max(0, Math.min(Math.round(used), 100)) : null;
   const shown = isKnown && settings.displayMode === 'left' ? 100 - percent : percent;
@@ -48,34 +53,34 @@ function limitCard({ color, icon, label, used, resetIn, note, isOff, isOld }) {
   image.src = `./icon-${icon}.svg`;
   image.alt = '';
   image.draggable = false;
-  const left = element('div', 'bar-left');
-  left.append(image, element('span', 'bar-label', label));
+
+  const reset = element('span', 'bar-reset', note);
+  if (!note && isShown('reset')) {
+    const seconds = Math.max(0, resetIn - (Date.now() - limitsSince) / 1000);
+    reset.textContent = t('reset', Number.isFinite(resetIn) ? duration(seconds) : '--');
+    if (Number.isFinite(resetIn)) {
+      const time = new Date(Date.now() + seconds * 1000);
+      reset.title = t('resetAt', time.toLocaleString(language, { dateStyle: 'full', timeStyle: 'short' }));
+    }
+  }
+
+  const gauge = element('div', 'gauge');
+  gauge.append(element('div', 'gauge-fill'), element('span', 'bar-label', label));
+  if (reset.textContent) gauge.append(reset);
+  setGauge(gauge, shown);
   const value = element('span', 'bar-value', isKnown ? `${shown}%` : '--%');
   setLevel(value, percent);
-  const fill = element('span', 'bar-progress-fill');
-  fill.style.width = `${shown ?? 0}%`;
-  const progress = element('div', 'bar-progress');
-  progress.append(fill);
-  const bar = element('div', `pixel-bar ${color}`);
-  bar.classList.toggle('pixel-bar--disabled', Boolean(isOff));
-  bar.classList.toggle('pixel-bar--stale', Boolean(isOld));
-  bar.append(left, value, progress);
 
-  const card = element('div', 'pixel-card-wrap');
-  card.append(bar);
-  if (isShown('reset')) {
-    const hasReset = Number.isFinite(resetIn);
-    const seconds = Math.max(0, resetIn - (Date.now() - limitsSince) / 1000);
-    const tag = element('div', 'reset-tag');
-    tag.append(element('span', 'reset-tag-text', note ?? t('reset', hasReset ? duration(seconds) : '--')));
-    if (!note && hasReset) {
-      const time = new Date(Date.now() + seconds * 1000);
-      tag.title = t('resetAt', time.toLocaleString(language, { dateStyle: 'full', timeStyle: 'short' }));
-    }
-    card.append(tag);
-  }
-  return card;
+  const bar = element('div', `bar ${color}`);
+  bar.classList.toggle('is-off', Boolean(note));
+  bar.classList.toggle('is-old', Boolean(isOld));
+  bar.append(image, gauge, value);
+  return bar;
 }
+
+// The models with an icon of their own.
+const MODEL_ICONS = ['fable', 'opus', 'sonnet', 'haiku'];
+const modelIcon = (label) => MODEL_ICONS.find((model) => label.toLowerCase().includes(model)) ?? 'model';
 
 const isInPlan = (limit) => Number.isFinite(limit?.usedPercent) || Number.isFinite(limit?.resetAfterSeconds);
 
@@ -88,21 +93,20 @@ function mainLimits(panel, state, colors, { notes, isOld } = {}) {
     { part: `${panel}Weekly`, icon: 'week', label: 'WEEKLY', limit: state.secondary }
   ].flatMap(({ part, icon, label, limit }, i) => {
     if (!isShown(part) || (!isEmpty && !isInPlan(limit))) return [];
-    const reading = notes ? { note: notes[i], isOff: true } : { used: limit?.usedPercent, resetIn: limit?.resetAfterSeconds };
-    return limitCard({ color: colors[i], icon, label, isOld, ...reading });
+    return limitBar({ color: colors[i], icon, label, isOld, note: notes?.[i], used: limit?.usedPercent, resetIn: limit?.resetAfterSeconds });
   });
 }
 
 function renderHeader(panel, { account, ageSeconds, error }) {
   const tag = panel.querySelector('.account-tag');
   tag.hidden = !account || !isShown('account');
-  tag.textContent = account ?? '';
-  tag.title = tag.textContent;
+  tag.title = account ?? '';
+  tag.firstElementChild.textContent = tag.title;
   // The numbers are from an earlier reading; the tooltip tells why.
   const age = panel.querySelector('.age-tag');
   age.hidden = !Number.isFinite(ageSeconds);
   if (!age.hidden) {
-    age.textContent = t('age', duration(Math.max(60, ageSeconds)));
+    age.firstElementChild.textContent = t('age', duration(Math.max(60, ageSeconds)));
     age.title = error ?? '';
   }
 }
@@ -125,18 +129,18 @@ function renderClaude(claude) {
   const notes = isOff ? [t(claude.isConfigured ? 'claude.expired' : 'claude.notSignedIn'), t('claude.runCli')] : undefined;
   renderHeader(panel, { account: claude.accountLabel, ageSeconds: claude.isCached ? claude.ageSeconds : null, error: claude.error });
   const models = isOff || !isShown('claudeModels') ? [] : claude.scoped;
-  const cards = [
+  const bars = [
     ...mainLimits('claude', claude, ['purple', 'teal'], { notes, isOld: claude.isCached }),
-    ...models.map((model) => limitCard({
+    ...models.map((model) => limitBar({
       color: 'rose',
-      icon: 'week',
+      icon: modelIcon(model.label),
       label: model.label.toUpperCase(),
       used: model.usedPercent,
       resetIn: model.resetAfterSeconds,
       isOld: claude.isCached
     }))
   ];
-  panel.querySelector('.stack').replaceChildren(...cards);
+  panel.querySelector('.stack').replaceChildren(...bars);
   renderError(panel, isOff || claude.isCached ? null : claude.error);
 }
 
@@ -151,17 +155,17 @@ function renderCodex(codex) {
 }
 
 function renderGemini(gemini) {
-  const stack = byId('geminiPanel').querySelector('.stack');
-  const cards = gemini.quotas.map((quota) => limitCard({
+  const bars = gemini.quotas.map((quota) => limitBar({
     color: 'blue',
-    icon: '5h',
+    icon: 'model',
     label: quota.label || quota.model,
     used: quota.usedPercent,
     resetIn: quota.resetAt ? (new Date(quota.resetAt) - limitsSince) / 1000 : null
   }));
-  const none = element('div', 'no-quota', t(gemini.cloudError ? 'gemini.failed' : 'gemini.none'));
+  const none = element('div', 'tag');
+  none.append(element('span', '', t(gemini.cloudError ? 'gemini.failed' : 'gemini.none')));
   none.title = gemini.cloudError ?? '';
-  stack.replaceChildren(...(cards.length ? cards : [none]));
+  byId('geminiPanel').querySelector('.stack').replaceChildren(...(bars.length ? bars : [none]));
 }
 
 function renderLimits() {
@@ -180,12 +184,11 @@ const nameOf = ({ who, what }) => (who && what && who !== what ? [who, what] : [
 
 // `users`: [{ who, what, amount }], the biggest first.
 function renderPcCell(cell, percent, text, users, about = '') {
-  const bar = cell.querySelector('.pixel-bar');
-  bar.classList.toggle('pixel-bar--disabled', percent === null);
+  cell.classList.toggle('is-off', percent === null);
   // Microsoft calls a processor healthy up to 80% and critical from 90%.
-  setLevel(bar, percent, 80);
-  bar.querySelector('.bar-value:not([id])').textContent = text;
-  bar.querySelector('.bar-progress-fill').style.width = `${Math.min(100, percent ?? 0)}%`;
+  setLevel(cell, percent, 80);
+  cell.querySelector('.bar-value:not([id])').textContent = text;
+  setGauge(cell.querySelector('.gauge'), percent);
   cell.querySelector('.pc-users').replaceChildren(...users.slice(0, settings.pcUsers).map((user) => {
     const [who, what] = nameOf(user);
     const name = element('span', 'pc-name');
@@ -231,7 +234,7 @@ function renderPc() {
   if (waiting.length) {
     const since = (task) => duration(Math.max(60, Date.now() / 1000 - task.since));
     const longest = waiting.reduce((first, task) => (task.since < first.since ? task : first));
-    byId('pcWaiting').textContent = t('pc.waiting', waiting.length, since(longest));
+    byId('pcWaiting').firstElementChild.textContent = t('pc.waiting', waiting.length, since(longest));
     byId('pcWaiting').title = waiting.map((task) => `${nameOf(task).join(' · ')}  ${since(task)}`).join('\n');
   }
 }
@@ -242,22 +245,19 @@ function applySettings(next) {
   settings = next;
   setLanguage(next.language);
   document.documentElement.style.zoom = next.uiScale;
-  document.body.classList.toggle('no-reset', !isShown('reset'));
-  setSmallTextSizes();
+  setTextSize();
   renderLimits();
   renderPc();
 }
 
-// At 10 and 11 screen pixels the pixel font draws C like O and 8 like 0.
-function setSmallTextSizes() {
-  const root = document.documentElement.style;
-  const zoom = Number(root.zoom || 1) * devicePixelRatio;
-  for (const [name, size] of [['--text-small', 12], ['--text-tiny', 10]]) {
-    let onScreen = size * zoom;
-    if (onScreen > 9.4 && onScreen < 11.6) onScreen = onScreen < 10.5 ? 9 : 12;
-    root.setProperty(name, `${onScreen / zoom}px`);
-    root.setProperty(`${name}-korean`, onScreen < 11 ? '"Korean 9px"' : '"Korean"');
-  }
+// Below 12 screen pixels the strokes of the small font run together.
+function setTextSize() {
+  const root = document.documentElement;
+  const zoom = Number(root.style.zoom || 1) * devicePixelRatio;
+  root.style.setProperty('--text-small', `${Math.max(12, 12 * zoom) / zoom}px`);
+  root.classList.toggle('is-whole', Number.isInteger(zoom));
+  // The large font has dots of 2px.
+  root.classList.toggle('is-half', !Number.isInteger(zoom) && Number.isInteger(zoom * 2));
 }
 
 // ---- the window
@@ -345,7 +345,7 @@ function receivePc(state) {
   listen('pc', receivePc);
   // Also when the widget is moved to a screen with another scale.
   window.addEventListener('resize', () => {
-    setSmallTextSizes();
+    setTextSize();
     fitWindow();
   });
   // Only then is it known how high the content is. But it must not stay cut off while the

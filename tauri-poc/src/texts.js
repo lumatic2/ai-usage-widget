@@ -3,7 +3,7 @@
 const TEXTS = {
   en: {
     'button.settings': 'Settings',
-    nothing: 'Nothing to show. See ⚙',
+    nothing: 'Nothing to show. See the settings',
     'button.hide': 'Hide – its icon at the end of the taskbar (maybe behind ^) brings it back',
     'codex.notConfigured': 'not configured',
     'codex.runCli': 'run codex CLI',
@@ -31,7 +31,7 @@ const TEXTS = {
     'firstRun.quit': 'Quit',
     'firstRun.continue': 'Continue',
     'firstRun.panelsTitle': 'Which panels?',
-    'firstRun.panelsDetail': 'You can change this later from the gear icon (⚙) on the widget.',
+    'firstRun.panelsDetail': 'You can change this later: the gear on the widget opens the settings.',
     'firstRun.bothPanels': 'Claude + Codex',
     'firstRun.claudeOnly': 'Claude only',
     'firstRun.codexOnly': 'Codex only',
@@ -67,7 +67,7 @@ const TEXTS = {
   },
   ko: {
     'button.settings': '설정',
-    nothing: '보일 것이 없습니다. ⚙에서 고르세요',
+    nothing: '보일 것이 없습니다. 설정에서 고르세요',
     'button.hide': '숨기기 – 작업 표시줄 끝의 아이콘(안 보이면 ^ 안)을 누르면 다시 나옵니다',
     'codex.notConfigured': '미설정',
     'codex.runCli': 'codex CLI 실행',
@@ -95,7 +95,7 @@ const TEXTS = {
     'firstRun.quit': '종료',
     'firstRun.continue': '계속',
     'firstRun.panelsTitle': '어떤 패널을 보여드릴까요?',
-    'firstRun.panelsDetail': '나중에 위젯의 ⚙ 아이콘에서 바꿀 수 있습니다.',
+    'firstRun.panelsDetail': '나중에 위젯의 톱니 아이콘을 눌러 바꿀 수 있습니다.',
     'firstRun.bothPanels': 'Claude + Codex',
     'firstRun.claudeOnly': 'Claude만',
     'firstRun.codexOnly': 'Codex만',
