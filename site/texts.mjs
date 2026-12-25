@@ -6,10 +6,10 @@ export const texts = {
     title: '{name}: Claude Code and Codex limits on your Windows desktop',
     description: 'A small, free Windows widget that stays on top and shows how much of your Claude Code and Codex limits you have used, and when they reset.',
     h1: 'Your Claude and Codex limits, always in sight',
-    lede: 'A small widget that floats above your work on Windows. It shows how much of your 5-hour and weekly limits you have used, and when they reset.',
+    lede: 'A small widget that floats above your work on Windows. It shows how much of your 5‑hour and weekly limits you have used, and when they reset.',
     download: 'Download for Windows',
     agentLink: 'Let your agent install it',
-    small: 'Free and open source · Windows 10 and 11 · 4 MB',
+    small: 'Free and open source · Windows 10, 11 · 4 MB',
     desktopLabel: 'The widget on a desktop',
     settingsTitle: '{name} settings',
     close: 'Close',
@@ -49,7 +49,7 @@ export const texts = {
     tray: '위젯 보이기 또는 숨기기',
     caption: '예시 숫자를 넣은 실제 위젯입니다. 톱니바퀴를 누르면 설정이 열립니다.',
     facts: [
-      ['한도가 가까워지면 색이 바뀝니다', '숫자가 70%부터 노란색, 90%부터 빨간색으로 바뀝니다. 곁눈으로도 알아볼 수 있습니다.'],
+      ['한도가 가까워지면 색이 바뀝니다', '숫자가 70%\u2060부터 노란색, 90%\u2060부터 빨간색으로 바뀝니다. 곁눈으로도 알아볼 수 있습니다.'],
       ['계정을 바꾸면 따라 바뀝니다', 'Claude Code, Codex, Orca에서 계정을 바꾸면 몇 초 안에 그 계정의 한도를 보여 줍니다.'],
       ['필요한 것만 남길 수 있습니다', '패널과 막대를 하나씩 켜고 끌 수 있습니다. 크기를 고르고, 쓴 만큼 보일지 남은 만큼 보일지도 정할 수 있습니다.']
     ],

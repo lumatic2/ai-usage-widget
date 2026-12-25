@@ -1,40 +1,65 @@
-// The desktop on the page. It shows the widget's own pages with sample numbers, and
-// does for them what the app does: keeps the settings, moves the window, hides it.
+// The widget on the page: its own pages with sample numbers. This does for them what the
+// app does, and lets an evening, a night and a morning go by while the page is scrolled.
 const byId = (id) => document.getElementById(id);
-const stage = document.querySelector('.desktop');
+const story = document.querySelector('.story');
+const facts = [...document.querySelectorAll('.fact')];
+const pinned = document.querySelector('.pinned');
 const widget = byId('widget');
 const settingsWindow = byId('settings');
 const settingsPage = settingsWindow.querySelector('iframe');
+// On a phone the widget stands above the text, not beside it.
+const isNarrow = () => matchMedia('(max-width: 919px)').matches;
+const clamp = (value, low, high) => Math.min(Math.max(value, low), high);
 
-const room = () => stage.clientWidth;
-// On a phone the panels stand below each other.
-const isNarrow = () => room() < 840;
+// ---- the hour, by how far the page is scrolled
 
-const [hour, day] = [3600, 86400];
-const sample = {
-  claude: {
-    isConfigured: true,
+// 0 while a fact is still below the screen, 1 when it fills it, 2 when it is gone. On a
+// phone its text is there earlier.
+const passed = (fact) => clamp(1 - fact.getBoundingClientRect().top / innerHeight + (isNarrow() ? .35 : 0), 0, 2);
+const between = (value, from, to) => clamp((value - from) / (to - from), 0, 1);
+
+function storyNow() {
+  const [colors, account, parts] = facts.map(passed);
+  return {
+    evening: between(colors, .4, 1.2),
+    isSwitched: account > .95,
+    morning: between(parts, .3, 1.2),
+    parts: ['claudeModels', 'account'].slice(0, parts > 1.1 ? 2 : parts > .9 ? 1 : 0),
+    mode: parts > 1.3 ? 'left' : 'used'
+  };
+}
+
+const [minute, hour, day] = [60, 3600, 86400];
+function limitsAt({ evening, isSwitched, morning }) {
+  const [gone, slept] = [evening * 250 * minute, morning * 410 * minute];
+  const limit = (usedPercent, resetAfterSeconds) => ({ usedPercent: Math.round(usedPercent), resetAfterSeconds: Math.round(resetAfterSeconds / minute) * minute + 1 });
+  const mine = {
     accountLabel: 'you@example.com · Max',
-    primary: { usedPercent: 42, resetAfterSeconds: 2.56 * hour },
-    secondary: { usedPercent: 74, resetAfterSeconds: 3.6 * day },
-    scoped: [{ label: 'Fable', usedPercent: 5, resetAfterSeconds: 3.6 * day }]
-  },
-  codex: {
-    isConfigured: true,
-    accountEmail: 'you@example.com',
-    plan: 'Pro 100',
-    primary: { usedPercent: 91, resetAfterSeconds: 0.7 * hour },
-    secondary: { usedPercent: 24, resetAfterSeconds: 4.65 * day }
-  },
-  gemini: {
-    isConfigured: true,
-    quotas: [
-      { label: 'PRO', usedPercent: 12, resetAt: new Date(Date.now() + 9 * hour * 1000) },
-      { label: 'FLASH', usedPercent: 3, resetAt: new Date(Date.now() + 9 * hour * 1000) }
-    ]
-  }
-};
-let settings = {
+    primary: limit(12 + evening * 84, 4.75 * hour - gone),
+    secondary: limit(38 + evening * 9, 3.6 * day - gone),
+    scoped: [{ label: 'Fable', ...limit(5 + evening * 7, 3.6 * day - gone) }]
+  };
+  // In the morning the 5 hours have begun again.
+  const team = {
+    accountLabel: 'team@example.com · Team',
+    primary: morning < .5 ? limit(18, 3.1 * hour - slept) : limit(2, 4.8 * hour),
+    secondary: limit(61, 5.2 * day - slept),
+    scoped: [{ label: 'Fable', ...limit(22, 5.2 * day - slept) }]
+  };
+  return {
+    claude: { isConfigured: true, ...(isSwitched ? team : mine) },
+    codex: {
+      isConfigured: true,
+      accountEmail: 'you@example.com',
+      plan: 'Pro 100',
+      primary: morning < .5 ? limit(8 + evening * 49, 4.9 * hour - gone) : limit(0, 5 * hour),
+      secondary: limit(24 + evening * 5, 4.65 * day - gone - slept)
+    },
+    gemini: { isConfigured: true, quotas: [{ label: 'PRO', usedPercent: 12, resetAt: null }, { label: 'FLASH', usedPercent: 3, resetAt: null }] }
+  };
+}
+
+let chosen = {
   language: document.documentElement.lang,
   consentAccepted: true,
   showClaude: true,
@@ -42,33 +67,59 @@ let settings = {
   showGemini: false,
   showPc: false,
   pcUsers: 1,
-  hidden: isNarrow() ? ['claudeModels'] : [],
+  hidden: [],
   displayMode: 'used',
   uiScale: 1,
   claudeSource: 'auto',
   alwaysOnTop: true,
   openOnStartup: true
 };
+// What a visitor has set stays; the story changes nothing then.
+let isTouched = false;
+let now = storyNow();
+const settingsNow = () => (isTouched ? chosen : { ...chosen, hidden: now.parts, displayMode: now.mode });
+
+const listeners = {};
+const tell = (event, payload) => listeners[event]?.forEach((run) => run({ payload }));
+const last = {};
+function tellIfNew(event, payload) {
+  const text = JSON.stringify(payload);
+  if (last[event] !== text) tell(event, payload);
+  last[event] = text;
+}
+
+function follow() {
+  now = storyNow();
+  const limits = limitsAt(now);
+  tellIfNew('settings', settingsNow());
+  tellIfNew('widget-state', limits);
+  scene.show({ time: now.evening + now.morning, bars: [limits.claude.primary, limits.claude.secondary].map((limit) => limit.usedPercent / 100) });
+  for (const fact of facts) fact.classList.toggle('is-over', isNarrow() && fact.getBoundingClientRect().bottom < innerHeight - 40);
+  const time = new Date(2026, 0, 1, 19, 10 + Math.round((now.evening * 250 + now.morning * 410) / 10) * 10);
+  byId('clock').textContent = time.toLocaleTimeString(document.documentElement.lang, { hour: 'numeric', minute: '2-digit' });
+}
+
+let isWaiting = false;
+addEventListener('scroll', () => {
+  if (isWaiting) return;
+  isWaiting = true;
+  requestAnimationFrame(() => { isWaiting = false; follow(); });
+}, { passive: true });
 
 // ---- the widget's window
 
-// By the number of panels, as in the app.
-const WIDTHS = [410, 410, 780, 1150];
 const place = { x: 0, y: 0 };
 
-function fitWidth() {
-  const panels = [settings.showClaude, settings.showCodex, settings.showGemini].filter(Boolean).length;
-  const width = isNarrow() ? Math.min(410, room() - 16) : Math.min(WIDTHS[panels] * settings.uiScale, room());
-  widget.style.width = `${width}px`;
-  widget.contentDocument.documentElement.classList.toggle('is-narrow', isNarrow());
-  move(0, 0);
+function move(x, y) {
+  const home = pinned.getBoundingClientRect();
+  const room = { x: innerWidth - widget.offsetWidth - 8, y: innerHeight - widget.offsetHeight - 52 };
+  place.x = clamp(place.x + x, 8 - home.left, Math.max(8, room.x) - home.left);
+  place.y = clamp(place.y + y, 8 - home.top, Math.max(8, room.y) - home.top);
+  widget.style.translate = `${place.x}px ${place.y}px`;
 }
 
-function move(x, y) {
-  const free = { x: room() - widget.offsetWidth, y: stage.clientHeight - 90 };
-  place.x = Math.min(Math.max(place.x + x, 0), Math.max(free.x, 0));
-  place.y = Math.min(Math.max(place.y + y, 0), free.y);
-  widget.style.translate = `${place.x}px ${place.y}px`;
+function fitWidth() {
+  widget.style.width = `${Math.min(410 * chosen.uiScale, isNarrow() ? pinned.clientWidth : innerWidth - 16)}px`;
 }
 
 function showWidget(isShown) {
@@ -79,15 +130,17 @@ function showWidget(isShown) {
 
 // ---- the app, for the pages of the widget
 
+const base = new URL('.', document.currentScript?.src ?? document.querySelector('script[src$="desktop.js"]').src);
 const app = {
-  get_settings: () => settings,
-  get_initial_state: () => sample,
+  get_settings: settingsNow,
+  get_initial_state: () => limitsAt(now),
   get_pc: () => null,
   update_settings({ partial }) {
-    settings = { ...settings, ...partial };
+    chosen = { ...settingsNow(), ...partial };
+    isTouched = true;
     fitWidth();
-    for (const tell of listeners) tell(settings);
-    return settings;
+    tellIfNew('settings', chosen);
+    return chosen;
   },
   open_settings() {
     settingsWindow.hidden = false;
@@ -98,51 +151,47 @@ const app = {
   'plugin:window|close': () => { settingsWindow.hidden = true; },
   'plugin:window|start_dragging'() {
     const page = widget.contentWindow;
-    let last;
-    const follow = (event) => {
-      if (last) move(event.screenX - last.x, event.screenY - last.y);
-      last = { x: event.screenX, y: event.screenY };
+    let before;
+    const drag = (event) => {
+      if (before) move(event.screenX - before.x, event.screenY - before.y);
+      before = { x: event.screenX, y: event.screenY };
     };
-    page.addEventListener('mousemove', follow);
-    page.addEventListener('mouseup', () => page.removeEventListener('mousemove', follow), { once: true });
+    page.addEventListener('mousemove', drag);
+    page.addEventListener('mouseup', () => page.removeEventListener('mousemove', drag), { once: true });
   }
 };
-const listeners = new Set();
-const base = new URL('.', document.currentScript?.src ?? document.querySelector('script[src$="desktop.js"]').src);
 
 window.desktop = {
   connect: (page, version) => ({
     core: {
       async invoke(command, values) {
-        if (command === 'fit_height') page.frameElement.style.height = `${values.height / page.devicePixelRatio}px`;
+        if (command === 'fit_height') {
+          const height = `${values.height / page.devicePixelRatio}px`;
+          page.frameElement.style.height = height;
+          if (page.frameElement === widget) story.style.setProperty('--widget-height', height);
+        }
         if (command === 'plugin:app|version') return version;
-        return app[command]?.(values);
+        return structuredClone(app[command]?.(values));
       }
     },
-    event: { listen: (event, run) => event === 'settings' && listeners.add((payload) => run({ payload })) }
+    event: { listen: (event, run) => (listeners[event] ??= new Set()).add(run) }
   })
 };
 
 widget.addEventListener('load', () => {
   // Not in the app: panels below each other, and no edges to pull at.
   const style = widget.contentDocument.createElement('style');
-  style.textContent = '.resize-handle { display: none } .is-narrow .two-col { flex-direction: column; align-items: stretch; gap: 26px }';
+  style.textContent = '.resize-handle { display: none } .two-col { flex-direction: column; align-items: stretch; gap: 20px }';
   widget.contentDocument.head.append(style);
-  place.x = isNarrow() ? 8 : 40;
-  place.y = isNarrow() ? 10 : 72;
   showWidget(true);
   fitWidth();
 }, { once: true });
 widget.src = new URL('widget/index.html', base);
-window.addEventListener('resize', fitWidth);
+addEventListener('resize', () => { fitWidth(); follow(); });
+follow();
 
 byId('tray').addEventListener('click', () => showWidget(widget.hidden));
 byId('closeSettings').addEventListener('click', () => { settingsWindow.hidden = true; });
-const showTime = () => {
-  byId('clock').textContent = new Date().toLocaleTimeString(document.documentElement.lang, { hour: 'numeric', minute: '2-digit' });
-};
-showTime();
-setInterval(showTime, 10_000);
 
 // ---- the sentence for agents
 

@@ -31,7 +31,7 @@ for (const [language, words] of Object.entries(JSON.parse(JSON.stringify(texts).
     otherPage: isEnglish ? './ko/' : '../',
     otherLanguage: isEnglish ? 'ko' : 'en',
     otherName: isEnglish ? '한국어' : 'English',
-    facts: words.facts.map(([title, text]) => `\n        <div><h2>${title}</h2><p>${text}</p></div>`).join(''),
+    facts: words.facts.map(([title, text]) => `<section class="fact"><div class="dialog"><h2>${title}</h2><p>${text}</p></div></section>`).join('\n        '),
     notes: words.notes.map(([title, text]) => `\n          <div><dt>${title}</dt><dd>${text}</dd></div>`).join(''),
     data: JSON.stringify({
       '@context': 'https://schema.org',

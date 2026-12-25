@@ -11,8 +11,9 @@
     <link rel="alternate" hreflang="x-default" href="https://widget.askewly.com/" />
     <link rel="alternate" type="text/markdown" href="{{root}}install.md" title="Install from the command line" />
     <link rel="icon" href="{{root}}icon.png" />
+    <link rel="preload" href="{{root}}fonts/galmuri11-bold.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="{{root}}site.css" />
-    <meta name="theme-color" content="#ffffff" />
+    <meta name="theme-color" content="#2a2058" />
     <meta property="og:type" content="website" />
     <meta property="og:title" content="{{h1}}" />
     <meta property="og:description" content="{{description}}" />
@@ -22,55 +23,53 @@
     <meta property="og:image:height" content="630" />
     <meta name="twitter:card" content="summary_large_image" />
     <script type="application/ld+json">{{data}}</script>
+    <script>document.documentElement.style.setProperty('--px', `${1 / devicePixelRatio}px`);</script>
+    <script src="{{root}}scene.js" defer></script>
     <script src="{{root}}desktop.js" defer></script>
   </head>
   <body>
-    <header class="top">
-      <a class="name" href="./"><img src="{{root}}icon.png" width="28" height="28" alt="" />{{name}}</a>
-      <nav>
-        <a href="https://github.com/lumatic2/fuel-light">GitHub</a>
-        <a href="{{otherPage}}" lang="{{otherLanguage}}" hreflang="{{otherLanguage}}">{{otherName}}</a>
-      </nav>
-    </header>
     <main>
-      <section class="hero">
-        <h1>{{h1}}</h1>
-        <p>{{lede}}</p>
-        <div class="actions">
-          <a class="button" href="{{setup}}">{{download}}</a>
-          <a class="button button--second" href="#agent">{{agentLink}}</a>
+      <div class="story">
+        <div class="scene" aria-hidden="true"><canvas id="scene"></canvas></div>
+        <header class="top">
+          <a class="name" href="./"><img src="{{root}}icon.png" width="32" height="32" alt="" />{{name}}</a>
+          <nav>
+            <a href="https://github.com/lumatic2/fuel-light">GitHub</a>
+            <a href="{{otherPage}}" lang="{{otherLanguage}}" hreflang="{{otherLanguage}}">{{otherName}}</a>
+          </nav>
+        </header>
+        <section class="hero">
+          <h1>{{h1}}</h1>
+          <p>{{lede}}</p>
+          <div class="actions">
+            <a class="button" href="{{setup}}">{{download}}</a>
+            <a class="button button--second" href="#agent">{{agentLink}}</a>
+          </div>
+          <small>{{small}}</small>
+        </section>
+        <div class="pinned">
+          <iframe id="widget" title="{{name}}" hidden></iframe>
+          <div class="window" id="settings" hidden>
+            <div class="window-title">{{settingsTitle}}<button id="closeSettings" type="button" aria-label="{{close}}">×</button></div>
+            <iframe title="{{settingsTitle}}"></iframe>
+          </div>
         </div>
-        <small>{{small}}</small>
-      </section>
-
-      <section class="desktop" aria-label="{{desktopLabel}}">
-        <iframe id="widget" title="{{name}}" hidden></iframe>
-        <div class="window" id="settings" hidden>
-          <div class="window-title">{{settingsTitle}}<button id="closeSettings" type="button" aria-label="{{close}}">×</button></div>
-          <iframe title="{{settingsTitle}}"></iframe>
-        </div>
+        {{facts}}
         <div class="taskbar">
-          <button id="tray" type="button" title="{{tray}}" aria-label="{{tray}}"><img src="{{root}}icon.png" width="20" height="20" alt="" /></button>
+          <button id="tray" type="button" title="{{tray}}" aria-label="{{tray}}"><img src="{{root}}icon.png" width="32" height="32" alt="" /></button>
           <time id="clock"></time>
         </div>
-        <noscript><img src="{{root}}og.jpg" alt="{{desktopLabel}}" /></noscript>
-      </section>
-      <p class="caption">{{caption}}</p>
-
-      <section class="facts">{{facts}}
-      </section>
+      </div>
 
       <section class="agent" id="agent">
-        <div>
-          <h2>{{agentTitle}}</h2>
-          <p>{{agentText}}</p>
-        </div>
-        <div class="prompt">
+        <h2>{{agentTitle}}</h2>
+        <p>{{agentText}}</p>
+        <div class="terminal">
           <p id="prompt">{{prompt}}</p>
-          <div class="actions">
-            <button class="button" id="copy" type="button" data-done="{{copied}}">{{copy}}</button>
-            <a href="{{root}}install.md">{{steps}}</a>
-          </div>
+        </div>
+        <div class="actions">
+          <button class="button" id="copy" type="button" data-done="{{copied}}">{{copy}}</button>
+          <a class="button button--second" href="{{root}}install.md">{{steps}}</a>
         </div>
       </section>
 
