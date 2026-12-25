@@ -1,5 +1,5 @@
 // The words of the page. {name} is the widget's.
-const github = 'https://github.com/lumatic2/ai-usage-widget';
+const github = 'https://github.com/lumatic2/fuel-light';
 
 export const texts = {
   en: {

@@ -1,0 +1,5 @@
+# So that browsers show them instead of saving them.
+/*.md
+  Content-Type: text/plain; charset=utf-8
+/*.txt
+  Content-Type: text/plain; charset=utf-8

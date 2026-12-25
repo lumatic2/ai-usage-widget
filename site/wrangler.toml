@@ -1,5 +1,5 @@
 # widget.askewly.com: only files, no code. `node build.mjs` makes them.
-name = "ai-usage-widget-site"
+name = "fuel-light-site"
 compatibility_date = "2026-12-01"
 
 [assets]

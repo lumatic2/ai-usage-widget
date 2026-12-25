@@ -58,16 +58,16 @@ jobs:
         with:
           projectPath: tauri-poc
           tagName: ${{ github.ref_name }}
-          releaseName: "AI Usage Widget ${{ github.ref_name }}"
+          releaseName: "Fuel Light ${{ github.ref_name }}"
           releaseBody: |
             ## Files
 
-            - `AI-Usage-Widget-x64-setup.exe`: installer for your user account (recommended)
-            - `AI-Usage-Widget-x64.msi`: MSI package, for all users
+            - `Fuel-Light-x64-setup.exe`: installer for your user account (recommended)
+            - `Fuel-Light-x64.msi`: MSI package, for all users
 
             The build is not signed, so SmartScreen may warn at the first start: **More info** → **Run anyway**.
           # The same in every version, so that links to the latest one keep working
-          releaseAssetNamePattern: "AI-Usage-Widget-[arch][setup][ext]"
+          releaseAssetNamePattern: "Fuel-Light-[arch][setup][ext]"
           releaseDraft: true
           prerelease: false
 

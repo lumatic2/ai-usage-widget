@@ -45,7 +45,7 @@ pub(crate) fn home_dir() -> PathBuf {
     std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")).unwrap_or_default().into()
 }
 
-const USER_AGENT: &str = concat!("AIUsageWidget/", env!("CARGO_PKG_VERSION"), " (Tauri)");
+const USER_AGENT: &str = concat!("FuelLight/", env!("CARGO_PKG_VERSION"), " (Tauri)");
 
 /// One client for the whole process: building one loads the OS trust store, and
 /// sharing it keeps connections alive between refreshes.

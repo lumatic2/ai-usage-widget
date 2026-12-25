@@ -294,7 +294,7 @@ fn update_tray_menu(app: &AppHandle) {
 }
 
 fn settings_title(app: &AppHandle) -> &'static str {
-    crate::text(app, "AI Usage Widget settings", "AI Usage Widget 설정")
+    crate::text(app, "Fuel Light settings", "Fuel Light 설정")
 }
 
 /// The pages update their own words.

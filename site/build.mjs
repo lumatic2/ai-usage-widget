@@ -8,7 +8,7 @@ const here = (path) => new URL(path, import.meta.url);
 const read = (path) => readFileSync(here(path), 'utf8').replaceAll('\r\n', '\n');
 const save = (path, text) => writeFileSync(here(`dist/${path}`), text);
 const site = 'https://widget.askewly.com/';
-const github = 'https://github.com/lumatic2/ai-usage-widget';
+const github = 'https://github.com/lumatic2/fuel-light';
 const { productName: name, version } = JSON.parse(read('../tauri-poc/src-tauri/tauri.conf.json'));
 const setup = `${github}/releases/latest/download/${name.replaceAll(' ', '-')}-x64-setup.exe`;
 
@@ -39,7 +39,7 @@ for (const [language, words] of Object.entries(JSON.parse(JSON.stringify(texts).
       name,
       description: plain(words.description),
       url: address,
-      image: `${site}og.png`,
+      image: `${site}og.jpg`,
       operatingSystem: 'Windows 10, Windows 11',
       applicationCategory: 'DeveloperApplication',
       downloadUrl: setup,

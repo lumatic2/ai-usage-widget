@@ -1,6 +1,6 @@
-# AI Usage Widget
+# Fuel Light
 
-Minimal Windows desktop widget for monitoring **Claude** and **Codex** usage side by side.
+A small Windows widget that shows how much of your **Claude Code** and **Codex** limits is used, side by side.
 
 A small transparent Tauri window that stays on top — draggable, always visible, ~16MB exe.
 
@@ -41,7 +41,9 @@ I run Claude Code and Codex side by side every day, and the answer to "do I have
 
 ## Install
 
-Download and run [AI-Usage-Widget-x64-setup.exe](https://github.com/lumatic2/ai-usage-widget/releases/latest/download/AI-Usage-Widget-x64-setup.exe) (4 MB). It installs for your user account only, so it needs no administrator rights. The [releases](https://github.com/lumatic2/ai-usage-widget/releases) also have an MSI, which installs for all users.
+Download and run [Fuel-Light-x64-setup.exe](https://github.com/lumatic2/fuel-light/releases/latest/download/Fuel-Light-x64-setup.exe) (4 MB). It installs for your user account only, so it needs no administrator rights. The [releases](https://github.com/lumatic2/fuel-light/releases) also have an MSI, which installs for all users.
+
+Until v0.2.2 this was the AI Usage Widget. The installer replaces it and keeps your settings.
 
 > **Windows SmartScreen**: the installer is **not code-signed**, so Windows may show *"Windows protected your PC"*. **More info** → **Run anyway** starts it. [Check the download](#from-the-command-line) if you want to know that it was built from this repository.
 
@@ -50,33 +52,33 @@ Download and run [AI-Usage-Widget-x64-setup.exe](https://github.com/lumatic2/ai-
 For scripts and coding agents. In PowerShell:
 
 ```powershell
-$setup = "$env:TEMP\AI-Usage-Widget-x64-setup.exe"
-Invoke-WebRequest https://github.com/lumatic2/ai-usage-widget/releases/latest/download/AI-Usage-Widget-x64-setup.exe -OutFile $setup
+$setup = "$env:TEMP\Fuel-Light-x64-setup.exe"
+Invoke-WebRequest https://github.com/lumatic2/fuel-light/releases/latest/download/Fuel-Light-x64-setup.exe -OutFile $setup
 
 # Was it built by this repository's workflow? (needs the GitHub CLI, signed in)
-gh attestation verify $setup --repo lumatic2/ai-usage-widget
+gh attestation verify $setup --repo lumatic2/fuel-light
 
 # Install without a window. If the widget is running, this closes it
 Start-Process $setup -ArgumentList '/S' -Wait
 
-Start-Process "$env:LOCALAPPDATA\AI Usage Widget\ai-usage-widget.exe"
+Start-Process "$env:LOCALAPPDATA\Fuel Light\fuel-light.exe"
 ```
 
 Without the GitHub CLI, compare `(Get-FileHash $setup).Hash` with the SHA-256 that the release page shows next to the file.
 
 | | |
 |---|---|
-| Check | `(Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\AI Usage Widget').DisplayVersion` |
+| Check | `(Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Fuel Light').DisplayVersion` |
 | Update | The same commands again. Settings and place stay |
-| Uninstall | `Start-Process "$env:LOCALAPPDATA\AI Usage Widget\uninstall.exe" -ArgumentList '/S' -Wait`. The settings stay in `%APPDATA%\com.lumatic2.ai-usage-widget` |
+| Uninstall | `Start-Process "$env:LOCALAPPDATA\Fuel Light\uninstall.exe" -ArgumentList '/S' -Wait`. The settings stay in `%APPDATA%\com.lumatic2.ai-usage-widget` |
 
-On its first start the widget asks which panels to show, and nothing is read before that. It then reads the logins of Claude Code and Codex on this PC to ask Anthropic and OpenAI for the limits; [Security](#security) says what it does with them.
+On its first start the widget asks which panels to show. That is for the person at the PC to answer, and nothing is read before. It then reads the logins of Claude Code and Codex on this PC to ask Anthropic and OpenAI for the limits; [Security](#security) says what it does with them.
 
 ## Build from source
 
 ```powershell
-git clone https://github.com/lumatic2/ai-usage-widget.git
-cd ai-usage-widget
+git clone https://github.com/lumatic2/fuel-light.git
+cd fuel-light
 npm install
 npm --prefix tauri-poc install
 npm run dev          # tauri dev — hot-reload frontend, full Rust rebuild on backend change

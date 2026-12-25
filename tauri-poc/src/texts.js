@@ -21,7 +21,7 @@ const TEXTS = {
     'pc.waiting': (n, longest) => `${n} waiting for memory · ${longest}`,
     'pc.gpu': (temperature, load) => `Temperature ${temperature}, load ${load}`,
 
-    'firstRun.title': 'AI Usage Widget — first run',
+    'firstRun.title': 'Fuel Light — first run',
     'firstRun.lede': 'This widget reads your local AI usage data.',
     'firstRun.detailIntro': 'On every refresh it reads:',
     'firstRun.itemCodex': '<code>~/.codex/auth.json</code> (Codex login)',
@@ -85,7 +85,7 @@ const TEXTS = {
     'pc.waiting': (n, longest) => `메모리 기다리는 작업 ${n}개 · ${longest}`,
     'pc.gpu': (temperature, load) => `온도 ${temperature}, 사용률 ${load}`,
 
-    'firstRun.title': 'AI Usage Widget — 첫 실행',
+    'firstRun.title': 'Fuel Light — 첫 실행',
     'firstRun.lede': '이 위젯은 로컬 AI 사용량 데이터를 읽습니다.',
     'firstRun.detailIntro': '갱신할 때마다 다음을 읽습니다:',
     'firstRun.itemCodex': '<code>~/.codex/auth.json</code> (Codex 로그인)',

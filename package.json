@@ -1,17 +1,17 @@
 {
-  "name": "ai-usage-widget",
-  "version": "0.2.2",
+  "name": "fuel-light",
+  "version": "0.3.0",
   "private": true,
   "description": "Pixel-style floating widget for monitoring Claude and Codex usage on Windows desktop. Tauri 2 + Rust.",
   "license": "MIT",
   "author": "lumatic2",
-  "homepage": "https://github.com/lumatic2/ai-usage-widget#readme",
+  "homepage": "https://github.com/lumatic2/fuel-light#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/lumatic2/ai-usage-widget.git"
+    "url": "git+https://github.com/lumatic2/fuel-light.git"
   },
   "bugs": {
-    "url": "https://github.com/lumatic2/ai-usage-widget/issues"
+    "url": "https://github.com/lumatic2/fuel-light/issues"
   },
   "scripts": {
     "dev": "npm --prefix tauri-poc run tauri dev",

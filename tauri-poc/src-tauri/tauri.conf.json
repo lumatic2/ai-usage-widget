@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "AI Usage Widget",
-  "version": "0.2.2",
+  "productName": "Fuel Light",
+  "version": "0.3.0",
   "identifier": "com.lumatic2.ai-usage-widget",
   "build": {
     "frontendDist": "../src"
@@ -11,7 +11,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "AI Usage Widget",
+        "title": "Fuel Light",
         "width": 780,
         "height": 320,
         "x": 40,
@@ -36,10 +36,13 @@
     "active": true,
     "targets": "all",
     "publisher": "Askewly",
-    "homepage": "https://github.com/lumatic2/ai-usage-widget",
+    "homepage": "https://github.com/lumatic2/fuel-light",
     "windows": {
       "nsis": {
         "installerHooks": "./installer.nsh"
+      },
+      "wix": {
+        "upgradeCode": "4c9c9c1e-4b2e-5776-b2db-f5371a9aa6a7"
       }
     },
     "icon": [
