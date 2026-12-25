@@ -12,8 +12,7 @@ let onTheWay = 0;
 
 function render() {
   setLanguage(settings.language);
-  const has = { pc: hasPc, webLogin: settings.hasWebLogin };
-  for (const element of all('[data-needs]')) element.hidden = !has[element.dataset.needs];
+  for (const element of all('[data-needs="pc"]')) element.hidden = !hasPc;
 
   for (const input of all('[data-setting]')) {
     const value = settings[input.dataset.setting];
@@ -67,7 +66,6 @@ document.addEventListener('keydown', ({ key }) => {
   if (key === 'Escape') invoke('plugin:window|close');
 });
 document.addEventListener('contextmenu', (event) => event.preventDefault());
-byId('signOut').addEventListener('click', () => invoke('claude_logout'));
 byId('quit').addEventListener('click', () => invoke('quit'));
 
 (async () => {

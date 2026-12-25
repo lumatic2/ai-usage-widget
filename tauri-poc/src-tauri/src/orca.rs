@@ -241,7 +241,6 @@ fn parse_claude_limits(json: &[u8], account_id: Option<&str>) -> Option<ClaudeLi
             .map(|fable| ScopedWindow { label: "Fable".into(), window: slice(Some(fable)) })
             .into_iter()
             .collect(),
-        ..ClaudeUsage::default()
     };
     let has_reading = usage.known_limits() > 0 && is_ours(metadata.reading_account);
     let was_refused = metadata.failure_kind.as_deref() == Some("rate-limited")

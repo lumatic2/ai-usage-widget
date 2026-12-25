@@ -137,7 +137,7 @@ async fn post_code_assist(
             .bearer_auth(token)
             .header("Accept", "application/json")
             .header("Content-Type", "application/json")
-            .header("User-Agent", "ai-usage-widget/0.1")
+            .header("User-Agent", crate::USER_AGENT)
             .json(&body)
             .send()
             .await;

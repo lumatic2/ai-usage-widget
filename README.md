@@ -35,20 +35,42 @@ I run Claude Code and Codex side by side every day, and the answer to "do I have
 - Windows 10/11 (WebView2 runtime — preinstalled on modern Windows)
 - For development: Node.js 24+ and Rust 1.95+ (MSVC toolchain)
 - **Codex panel**: a Codex CLI login
-- **Claude panel**: a Claude Code login, or a claude.ai session (sign in via the widget)
+- **Claude panel**: a Claude Code login
 
 > **macOS / Linux**: not supported. The Rust/Tauri side is mostly portable, but the Windows-only pieces (NSIS+MSI bundle, `tauri-plugin-autostart` LaunchAgent path, `%APPDATA%` config dir) need rework. PRs welcome.
 
-## Quick Start (prebuilt)
+## Install
 
-Grab the latest installer from [Releases](https://github.com/lumatic2/ai-usage-widget/releases):
+Download and run [AI-Usage-Widget-x64-setup.exe](https://github.com/lumatic2/ai-usage-widget/releases/latest/download/AI-Usage-Widget-x64-setup.exe) (4 MB). It installs for your user account only, so it needs no administrator rights. The [releases](https://github.com/lumatic2/ai-usage-widget/releases) also have an MSI, which installs for all users.
 
-| File | Use when |
+> **Windows SmartScreen**: the installer is **not code-signed**, so Windows may show *"Windows protected your PC"*. **More info** → **Run anyway** starts it. [Check the download](#from-the-command-line) if you want to know that it was built from this repository.
+
+### From the command line
+
+For scripts and coding agents. In PowerShell:
+
+```powershell
+$setup = "$env:TEMP\AI-Usage-Widget-x64-setup.exe"
+Invoke-WebRequest https://github.com/lumatic2/ai-usage-widget/releases/latest/download/AI-Usage-Widget-x64-setup.exe -OutFile $setup
+
+# Was it built by this repository's workflow? (needs the GitHub CLI, signed in)
+gh attestation verify $setup --repo lumatic2/ai-usage-widget
+
+# Install without a window. If the widget is running, this closes it
+Start-Process $setup -ArgumentList '/S' -Wait
+
+Start-Process "$env:LOCALAPPDATA\AI Usage Widget\ai-usage-widget.exe"
+```
+
+Without the GitHub CLI, compare `(Get-FileHash $setup).Hash` with the SHA-256 that the release page shows next to the file.
+
+| | |
 |---|---|
-| `AI Usage Widget_*_x64-setup.exe` (NSIS, ~4MB) | Standard install |
-| `AI Usage Widget_*_x64_en-US.msi` (~6MB) | Group-policy / silent install |
+| Check | `(Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\AI Usage Widget').DisplayVersion` |
+| Update | The same commands again. Settings and place stay |
+| Uninstall | `Start-Process "$env:LOCALAPPDATA\AI Usage Widget\uninstall.exe" -ArgumentList '/S' -Wait`. The settings stay in `%APPDATA%\com.lumatic2.ai-usage-widget` |
 
-> **Windows SmartScreen note**: The build is **not code-signed**, so the first launch may show *"Windows protected your PC"*. Click **More info** → **Run anyway**. To verify yourself, build from source.
+On its first start the widget asks which panels to show, and nothing is read before that. It then reads the logins of Claude Code and Codex on this PC to ask Anthropic and OpenAI for the limits; [Security](#security) says what it does with them.
 
 ## Build from source
 
@@ -90,8 +112,7 @@ They are stored at `%APPDATA%\com.lumatic2.ai-usage-widget\settings.json`. The f
 | `language` | `en` or `ko` |
 | `fetchTimeoutMs` | Request timeout (2s–60s) |
 | `fetchRetries` | Retry count on transient failures (0–5) |
-| `claudeSource` | `auto` (Orca's selected account, else the Claude Code login), `oauth` (always the Claude Code login), `cookie` (claude.ai login) |
-| `cachedOrgUuid` / `claudeSessionKey` | Auto-managed by the widget; do not hand-edit |
+| `claudeSource` | `auto` (Orca's selected account, else the Claude Code login), `oauth` (always the Claude Code login) |
 
 The settings file is sanitized on every load and update — out-of-range values are clamped or replaced.
 
@@ -104,7 +125,6 @@ The settings file is sanitized on every load and update — out-of-range values 
 
 **Claude panel**
 - Bearer token from the account's `.credentials.json` → `https://api.anthropic.com/api/oauth/usage`. Never renewed by the widget; Claude Code does that
-- The claude.ai login stands in only when it is the same account, or when there is no Claude Code login
 - The endpoint answers only a few calls an hour per account, so a reading is used for 15 minutes. **Refresh now** in the right-click menu asks again before that
 - After a 429 the endpoint is left alone for 5, 15, 30, then 60 minutes, or longer if it says so. Meanwhile the panel shows the last reading and its age
 
@@ -138,8 +158,9 @@ The widget doesn't measure the PC itself. If a program of yours keeps `%USERPROF
 ## Security
 
 - This repository does **not** contain your tokens or auth files
-- The app reads local auth files at runtime only
-- The claude.ai `sessionKey` is stored in settings, encrypted with Windows DPAPI. The only other credential the widget writes is a renewed Codex login, back to the file it came from
+- The app reads the login files of Claude Code, Codex and, if you switch it on, Gemini at runtime. It sends each login only to the company it belongs to, and keeps no copy
+- The only credential it writes is a renewed Codex login, back to the file it came from
+- No analytics, no account of its own, no server of ours
 - TLS uses `rustls` with the Windows native trust store (compatible with corporate CAs)
 - Anyone with local machine access can read the same auth files — same trust boundary as Claude Code / Codex CLI themselves
 
@@ -156,12 +177,13 @@ tauri-poc/
 └── src-tauri/
     ├── Cargo.toml
     ├── tauri.conf.json
+    ├── installer.nsh       # what the installer does besides Tauri's own steps
     ├── capabilities/
     └── src/
         ├── lib.rs          # builder, commands, refresh loop, autostart sync
         ├── window.rs       # size and place of the windows, tray icon, menu
         ├── codex.rs        # ChatGPT usage fetch
-        ├── claude.rs       # Claude usage fetch (bearer + cookie)
+        ├── claude.rs       # Claude usage fetch
         ├── claude_cache.rs # last Claude readings, pauses after a 429
         ├── orca.rs         # account selected in Orca, and its Claude reading
         └── pc.rs           # the PC's load, measured by another program

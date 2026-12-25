@@ -4,7 +4,6 @@ mod codex;
 mod gemini;
 mod orca;
 mod pc;
-mod secure;
 mod widget_core;
 mod window;
 
@@ -24,7 +23,7 @@ const WATCH_INTERVAL: Duration = Duration::from_secs(5);
 const PC_INTERVAL: Duration = Duration::from_secs(5);
 /// Orca doesn't renew a reading younger than this, so there is no news sooner.
 const ORCA_INTERVAL: Duration = Duration::from_secs(5 * 60);
-use tauri::{Emitter, Manager, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{Emitter, Manager, WindowEvent};
 use tauri_plugin_autostart::ManagerExt;
 
 /// What can be switched off within the panels. The pages use the same names.
@@ -45,6 +44,8 @@ const PARTS: [&str; 11] = [
 pub(crate) fn home_dir() -> PathBuf {
     std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")).unwrap_or_default().into()
 }
+
+const USER_AGENT: &str = concat!("AIUsageWidget/", env!("CARGO_PKG_VERSION"), " (Tauri)");
 
 /// One client for the whole process: building one loads the OS trust store, and
 /// sharing it keeps connections alive between refreshes.
@@ -82,10 +83,6 @@ impl WindowSlice {
 struct ClaudeState {
     is_configured: bool,
     needs_login: bool,
-    /// The panel follows a Claude Code login, which Claude Code itself renews.
-    uses_cli_login: bool,
-    /// Signing in to claude.ai would bring this account's limits, too.
-    can_sign_in_here: bool,
     primary: WindowSlice,
     secondary: WindowSlice,
     error: Option<String>,
@@ -161,15 +158,9 @@ struct PublicSettings {
     width: Option<u32>,
     #[serde(default)]
     height: Option<u32>,
-    #[serde(default)]
-    cached_org_uuid: Option<String>,
-    #[serde(default)]
-    claude_session_key: Option<String>,
-    #[serde(default)]
-    claude_account_label: Option<String>,
     /// Which Claude account feeds the panel: "auto" (the account selected in
-    /// Orca, else Claude Code's own login), "oauth" (always Claude Code's own
-    /// login), or "cookie" (the claude.ai web login).
+    /// Orca, else Claude Code's own login) or "oauth" (always Claude Code's own
+    /// login).
     #[serde(default = "default_claude_source")]
     claude_source: String,
     #[serde(default)]
@@ -222,9 +213,6 @@ impl Default for PublicSettings {
             y: 40,
             width: None,
             height: None,
-            cached_org_uuid: None,
-            claude_session_key: None,
-            claude_account_label: None,
             claude_source: default_claude_source(),
             consent_accepted: false,
             language: default_language(),
@@ -296,33 +284,15 @@ fn read_cache<T: Clone>(
 }
 
 fn load_from_disk(path: &PathBuf) -> PublicSettings {
-    let mut loaded: PublicSettings = std::fs::read_to_string(path)
-        .ok()
-        .and_then(|raw| serde_json::from_str::<PublicSettings>(&raw).ok())
-        .unwrap_or_default();
-    // Decrypt at-rest sessionKey if it was protected on a previous save.
-    if let Some(sk) = loaded.claude_session_key.as_deref() {
-        if secure::is_protected(sk) {
-            loaded.claude_session_key = secure::unprotect(sk);
-        }
-    }
-    sanitize(loaded)
+    let saved = std::fs::read_to_string(path).ok();
+    sanitize(saved.and_then(|raw| serde_json::from_str(&raw).ok()).unwrap_or_default())
 }
 
 fn save_to_disk(path: &PathBuf, settings: &PublicSettings) {
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    // Encrypt sessionKey at rest. In-memory copy stays plaintext for the running session.
-    let mut to_persist = settings.clone();
-    if let Some(sk) = to_persist.claude_session_key.as_deref() {
-        if !sk.is_empty() && !secure::is_protected(sk) {
-            if let Some(enc) = secure::protect(sk) {
-                to_persist.claude_session_key = Some(enc);
-            }
-        }
-    }
-    if let Ok(json) = serde_json::to_string_pretty(&to_persist) {
+    if let Ok(json) = serde_json::to_string_pretty(settings) {
         let _ = std::fs::write(path, json);
     }
 }
@@ -332,13 +302,8 @@ struct Accounts {
     /// Whose Claude limits these are; empty while unknown.
     claude_key: String,
     claude_login: Option<claude::Login>,
-    /// Org the Claude panel must belong to, when known.
-    claude_org: Option<String>,
-    /// Org of the claude.ai web login.
-    web_org: Option<String>,
     /// Name of the account when there is no login to take it from.
     fallback_label: Option<String>,
-    uses_cli_login: bool,
     /// Orca can be asked about the Claude account.
     orca_is_open: bool,
     /// Orca's id of the Claude account; none for Claude Code's own login.
@@ -361,56 +326,25 @@ fn resolve_accounts(state: &AppState, settings: &PublicSettings) -> Accounts {
         }
     };
     let codex_home = selection.codex_home.unwrap_or_else(codex::default_home);
-    let web_label = || {
-        has_web_login(settings).then(|| {
-            settings.claude_account_label.clone().unwrap_or_else(|| "claude.ai session".into())
-        })
-    };
-    if settings.claude_source == "cookie" {
-        return Accounts {
-            claude_key: settings.cached_org_uuid.clone().unwrap_or_default(),
-            claude_login: None,
-            claude_org: settings.cached_org_uuid.clone(),
-            web_org: settings.cached_org_uuid.clone(),
-            fallback_label: web_label(),
-            uses_cli_login: false,
-            orca_is_open: false,
-            orca_claude_id: None,
-            codex_home,
-        };
-    }
     let follows_orca = settings.claude_source == "auto";
     let selected = selection.claude.filter(|_| follows_orca);
     let login = claude::resolve_login(selected.as_ref());
-    let uses_cli_login = login.is_some() || selected.is_some();
+    let is_known = login.is_some() || selected.is_some();
     let claude_key = match (&login, &selected) {
         (Some(login), _) => login.account_key(),
         (None, Some(account)) => {
             claude::account_key(account.organization_uuid.as_deref(), account.email.as_deref())
         }
-        (None, None) => settings.cached_org_uuid.clone().unwrap_or_default(),
+        (None, None) => String::new(),
     };
     Accounts {
         claude_key,
-        claude_org: login
-            .as_ref()
-            .and_then(|l| l.organization_uuid.clone())
-            .or_else(|| selected.as_ref().and_then(|a| a.organization_uuid.clone())),
-        web_org: settings.cached_org_uuid.clone(),
-        uses_cli_login,
-        orca_is_open: selection.orca_is_open && follows_orca && uses_cli_login,
+        orca_is_open: selection.orca_is_open && follows_orca && is_known,
         orca_claude_id: selected.as_ref().map(|a| a.id.clone()),
-        fallback_label: match selected {
-            Some(account) => account.email,
-            None => web_label(),
-        },
+        fallback_label: selected.and_then(|account| account.email),
         claude_login: login,
         codex_home,
     }
-}
-
-fn has_web_login(settings: &PublicSettings) -> bool {
-    settings.claude_session_key.as_deref().is_some_and(|key| !key.is_empty())
 }
 
 impl Accounts {
@@ -459,7 +393,7 @@ async fn build_widget_state(
     };
     let claude_future = async {
         if settings.show_claude {
-            Some(fetch_claude_panel(app, &state, settings, &accounts, now).await)
+            Some(fetch_claude_panel(&state, settings, &accounts, now).await)
         } else {
             None
         }
@@ -530,30 +464,23 @@ async fn fetch_codex_panel(
 }
 
 async fn fetch_claude_panel(
-    app: &tauri::AppHandle,
     state: &AppState,
     settings: &PublicSettings,
     accounts: &Accounts,
     now: bool,
 ) -> ClaudeState {
-    let mut account = accounts.claude_key.clone();
-    let is_fresh = |account: &str| {
+    let account = &accounts.claude_key;
+    let is_fresh = || {
         let cache = state.claude_cache.lock();
         cache.is_ok_and(|cache| cache.is_fresh(account, Utc::now()))
     };
     let mut error = None;
-    if now || !is_fresh(&account) {
-        match read_claude(app, state, settings, accounts, now).await {
-            Ok(read) => account = read,
-            Err(e) => error = Some(e),
-        }
+    if now || !is_fresh() {
+        error = read_claude(state, settings, accounts, now).await.err();
     }
 
     let mut panel = ClaudeState {
         is_configured: true,
-        uses_cli_login: accounts.uses_cli_login,
-        can_sign_in_here: settings.claude_source == "cookie"
-            || accepts_web_login(settings, accounts, accounts.claude_org.as_deref()),
         account_label: accounts.claude_label(),
         error: error.as_ref().map(|e| e.to_string()),
         ..ClaudeState::default()
@@ -570,7 +497,7 @@ async fn fetch_claude_panel(
         }
         _ => {}
     }
-    let last = state.claude_cache.lock().ok().and_then(|cache| cache.reading(&account, Utc::now()));
+    let last = state.claude_cache.lock().ok().and_then(|cache| cache.reading(account, Utc::now()));
     if let Some((usage, age)) = last {
         panel.is_cached = error.is_some();
         panel.age_seconds = error.map(|_| age.as_secs());
@@ -667,100 +594,26 @@ fn text(app: &tauri::AppHandle, english: &'static str, korean: &'static str) -> 
     if settings(app).language == "ko" { korean } else { english }
 }
 
-async fn fetch_claude_cookie(
-    settings: &PublicSettings,
-) -> Result<claude::ClaudeUsage, claude::ClaudeError> {
-    let Some(sk) = settings
-        .claude_session_key
-        .as_ref()
-        .filter(|s| !s.is_empty())
-    else {
-        // No web login yet — surface the LOGIN button.
-        return Err(claude::ClaudeError::SessionExpired);
-    };
-    claude::fetch_usage_with_cookie(
-        settings.fetch_timeout_ms,
-        settings.fetch_retries,
-        sk,
-        settings.cached_org_uuid.clone(),
-    )
-    .await
-}
-
-/// Whether the claude.ai web login may be shown in place of a failed Claude
-/// Code login. Different accounts have different limits, so only the same
-/// account qualifies — or any, when no Claude Code login exists at all.
-fn web_login_may_stand_in(
-    wanted_org: Option<&str>,
-    web_org: Option<&str>,
-    uses_cli_login: bool,
-) -> bool {
-    match wanted_org {
-        Some(wanted) => web_org == Some(wanted),
-        None => !uses_cli_login,
-    }
-}
-
-/// The same with the source chosen in the settings, for a web login of `web_org`.
-fn accepts_web_login(
-    settings: &PublicSettings,
-    accounts: &Accounts,
-    web_org: Option<&str>,
-) -> bool {
-    settings.claude_source == "auto"
-        && web_login_may_stand_in(accounts.claude_org.as_deref(), web_org, accounts.uses_cli_login)
-        // The web login doesn't tell which member of a team it is.
-        && accounts.claude_login.as_ref().is_none_or(|login| login.is_personal())
-}
-
-/// Take a new reading of the Claude account and keep it. Returns the account it
-/// belongs to.
+/// Take a new reading of the Claude account and keep it.
 async fn read_claude(
-    app: &tauri::AppHandle,
     state: &AppState,
     settings: &PublicSettings,
     accounts: &Accounts,
     now: bool,
-) -> Result<String, claude::ClaudeError> {
-    if settings.claude_source == "cookie" {
-        return read_claude_web(app, state, settings, None, now).await;
-    }
-    let result = read_claude_cli(state, settings, accounts, now).await;
-    if result.is_ok()
-        || !has_web_login(settings)
-        || !accepts_web_login(settings, accounts, accounts.web_org.as_deref())
-    {
-        return result;
-    }
-    let stands_in_for = accounts.uses_cli_login.then(|| accounts.claude_key.clone());
-    let web = read_claude_web(app, state, settings, stands_in_for, now).await;
-    // With a CLI login, its error is the one the user can act on.
-    if web.is_err() && accounts.claude_login.is_some() {
-        return result;
-    }
-    web
-}
-
-async fn read_claude_cli(
-    state: &AppState,
-    settings: &PublicSettings,
-    accounts: &Accounts,
-    now: bool,
-) -> Result<String, claude::ClaudeError> {
-    let account = accounts.claude_key.clone();
+) -> Result<(), claude::ClaudeError> {
+    let account = &accounts.claude_key;
     // Orca reads the same limits. Two programs asking for them would use up the
     // few calls an hour twice as fast.
     if accounts.orca_is_open {
         if let Some(answer) = ask_orca(state, accounts, now).await {
-            return answer.map(|()| account);
+            return answer;
         }
     }
     let login = accounts.claude_login.as_ref().ok_or(claude::ClaudeError::NotConfigured)?;
     let read = claude::fetch_usage(login, settings.fetch_timeout_ms, settings.fetch_retries);
-    let endpoint = format!("cli:{account}");
-    let usage = unless_refused(state, &endpoint, &login.access_token, now, read).await?;
-    state.keep_claude_reading(&account, usage, Utc::now());
-    Ok(account)
+    let usage = unless_refused(state, account, &login.access_token, now, read).await?;
+    state.keep_claude_reading(account, usage, Utc::now());
+    Ok(())
 }
 
 /// Take over Orca's reading. `None`: it has no fresh one, but isn't refused
@@ -797,30 +650,11 @@ async fn ask_orca(
     Some(Err(claude::ClaudeError::RateLimited(left)))
 }
 
-/// `stands_in_for`: the account to keep the reading for, if not the web login's
-/// own.
-async fn read_claude_web(
-    app: &tauri::AppHandle,
-    state: &AppState,
-    settings: &PublicSettings,
-    stands_in_for: Option<String>,
-    now: bool,
-) -> Result<String, claude::ClaudeError> {
-    let endpoint = format!("web:{}", settings.cached_org_uuid.as_deref().unwrap_or_default());
-    let login = settings.claude_session_key.as_deref().unwrap_or_default();
-    let usage =
-        unless_refused(state, &endpoint, login, now, fetch_claude_cookie(settings)).await?;
-    persist_org_uuid(app, login, &usage.org_uuid);
-    let account = stands_in_for.unwrap_or_else(|| usage.org_uuid.clone());
-    state.keep_claude_reading(&account, usage, Utc::now());
-    Ok(account)
-}
-
-/// Call an endpoint, or leave it alone if it refused lately or, unless the user
-/// asks for it `now`, didn't accept the login. See [`claude_cache`].
+/// Ask for the limits, or leave the server alone if it refused lately or, unless the
+/// user asks for them `now`, didn't accept the login. See [`claude_cache`].
 async fn unless_refused(
     state: &AppState,
-    endpoint: &str,
+    account: &str,
     login: &str,
     now: bool,
     call: impl std::future::Future<Output = Result<claude::ClaudeUsage, claude::ClaudeError>>,
@@ -829,16 +663,16 @@ async fn unless_refused(
         if !now && cache.is_login_rejected(login, Utc::now()) {
             return Err(claude::ClaudeError::SessionExpired);
         }
-        if let Some(left) = cache.pause(endpoint, Utc::now()) {
+        if let Some(left) = cache.pause(account, Utc::now()) {
             return Err(claude::ClaudeError::RateLimited(left));
         }
     }
     let result = call.await;
     if let Ok(mut cache) = state.claude_cache.lock() {
         match &result {
-            Ok(_) => cache.answered(endpoint, Utc::now()),
+            Ok(_) => cache.answered(account, Utc::now()),
             Err(claude::ClaudeError::RateLimited(asked)) => {
-                let pause = cache.refused(endpoint, *asked, Utc::now());
+                let pause = cache.refused(account, *asked, Utc::now());
                 return Err(claude::ClaudeError::RateLimited(pause));
             }
             Err(claude::ClaudeError::SessionExpired) => cache.reject_login(login, Utc::now()),
@@ -846,29 +680,6 @@ async fn unless_refused(
         }
     }
     result
-}
-
-/// Remember which org the web login belongs to.
-fn persist_org_uuid(app: &tauri::AppHandle, login: &str, uuid: &str) {
-    let Some(state) = app.try_state::<AppState>() else { return; };
-    let mut should_save = false;
-    let snapshot = {
-        let mut guard = match state.settings.lock() {
-            Ok(g) => g,
-            Err(_) => return,
-        };
-        // The user may have signed in to another account, or out, meanwhile.
-        if guard.claude_session_key.as_deref() == Some(login)
-            && guard.cached_org_uuid.as_deref() != Some(uuid)
-        {
-            guard.cached_org_uuid = Some(uuid.to_string());
-            should_save = true;
-        }
-        guard.clone()
-    };
-    if should_save {
-        save_to_disk(&state.settings_path, &snapshot);
-    }
 }
 
 fn clamp_u64(v: u64, min: u64, max: u64) -> u64 {
@@ -892,7 +703,6 @@ fn sanitize(mut s: PublicSettings) -> PublicSettings {
     };
     s.claude_source = match s.claude_source.as_str() {
         "oauth" => "oauth".into(),
-        "cookie" => "cookie".into(),
         _ => "auto".into(),
     };
     s.hidden.retain(|part| PARTS.contains(&part.as_str()));
@@ -956,32 +766,14 @@ async fn get_pc(app: tauri::AppHandle) -> Option<pc::Pc> {
 }
 
 #[tauri::command]
-async fn get_settings(state: tauri::State<'_, AppState>) -> Result<SettingsView, String> {
-    state.settings.lock().map(|s| for_renderer(&s)).map_err(|e| e.to_string())
-}
-
-/// The settings as the pages see them.
-#[derive(Serialize, Clone)]
-#[serde(rename_all = "camelCase")]
-struct SettingsView {
-    #[serde(flatten)]
-    settings: PublicSettings,
-    has_web_login: bool,
-}
-
-/// The pages never need the session key.
-fn for_renderer(settings: &PublicSettings) -> SettingsView {
-    SettingsView {
-        has_web_login: has_web_login(settings),
-        settings: PublicSettings { claude_session_key: None, ..settings.clone() },
-    }
+async fn get_settings(state: tauri::State<'_, AppState>) -> Result<PublicSettings, String> {
+    state.settings.lock().map(|s| s.clone()).map_err(|e| e.to_string())
 }
 
 /// Both windows show the settings.
-fn publish_settings(app: &tauri::AppHandle, settings: &PublicSettings) -> SettingsView {
-    let view = for_renderer(settings);
-    let _ = app.emit("settings", &view);
-    view
+fn publish_settings(app: &tauri::AppHandle, settings: PublicSettings) -> PublicSettings {
+    let _ = app.emit("settings", &settings);
+    settings
 }
 
 #[tauri::command]
@@ -989,7 +781,7 @@ async fn update_settings(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
     partial: serde_json::Value,
-) -> Result<SettingsView, String> {
+) -> Result<PublicSettings, String> {
     let (previous, next) = {
         let mut guard = state.settings.lock().map_err(|e| e.to_string())?;
         let next = merge_partial(&guard, &partial);
@@ -1009,7 +801,7 @@ async fn update_settings(
     if needs_reading(&previous, &next) {
         refresh_in_background(&app, false);
     }
-    Ok(publish_settings(&app, &next))
+    Ok(publish_settings(&app, next))
 }
 
 #[tauri::command]
@@ -1018,7 +810,7 @@ async fn accept_consent(
     state: tauri::State<'_, AppState>,
     show_claude: bool,
     show_codex: bool,
-) -> Result<SettingsView, String> {
+) -> Result<PublicSettings, String> {
     let (previous, snapshot) = {
         let mut guard = state.settings.lock().map_err(|e| e.to_string())?;
         let previous = guard.clone();
@@ -1033,106 +825,24 @@ async fn accept_consent(
     save_to_disk(&state.settings_path, &snapshot);
     window::fit_width(&app, &previous, &snapshot);
     refresh_in_background(&app, false);
-    Ok(publish_settings(&app, &snapshot))
+    Ok(publish_settings(&app, snapshot))
 }
 
-#[tauri::command]
-async fn claude_login(app: tauri::AppHandle) -> Result<(), String> {
-    if let Some(existing) = app.get_webview_window("claude_login") {
-        existing.set_focus().map_err(|e| e.to_string())?;
-        return Ok(());
+/// Up to v0.2.1 one could sign in to claude.ai in the widget. Delete what that left
+/// behind: the session in the settings, and the first versions' browser data.
+fn forget_claude_ai(app: tauri::AppHandle) {
+    let path = app.state::<AppState>().settings_path.clone();
+    let saved = std::fs::read_to_string(&path).unwrap_or_default();
+    if !saved.contains("\"claudeSessionKey\"") {
+        return;
     }
-    let url: Url = "https://claude.ai/login"
-        .parse()
-        .map_err(|e: url::ParseError| e.to_string())?;
-    WebviewWindowBuilder::new(&app, "claude_login", WebviewUrl::External(url))
-        .title("Claude Login")
-        .inner_size(900.0, 720.0)
-        // Start signed out: a leftover claude.ai session would be picked up at
-        // once, with no chance to choose another account.
-        .incognito(true)
-        .build()
-        .map_err(|e| e.to_string())?;
-
-    let app_handle = app.clone();
     tauri::async_runtime::spawn(async move {
-        poll_claude_session_cookie(app_handle).await;
-    });
-    Ok(())
-}
-
-async fn poll_claude_session_cookie(app: tauri::AppHandle) {
-    let claude_url: Url = match "https://claude.ai".parse() {
-        Ok(u) => u,
-        Err(_) => return,
-    };
-    // Until the window is closed: waiting for a mailed code can take a while.
-    loop {
-        tokio::time::sleep(Duration::from_secs(1)).await;
-        let Some(window) = app.get_webview_window("claude_login") else {
-            break;
-        };
-        let Ok(cookies) = window.cookies_for_url(claude_url.clone()) else {
-            continue;
-        };
-        let Some(session_key) = cookies
-            .iter()
-            .find(|c| c.name() == "sessionKey")
-            .map(|c| c.value().to_string())
-        else {
-            continue;
-        };
-        if session_key.is_empty() {
-            continue;
+        // The widget itself keeps nothing there.
+        let cleared = app.get_webview_window("main").map(|window| window.clear_all_browsing_data());
+        if matches!(cleared, Some(Ok(()))) {
+            save_to_disk(&path, &settings(&app));
         }
-
-        let resolved_org = claude::resolve_org_with_cookie(15_000, &session_key)
-            .await
-            .ok();
-
-        if let Some(state) = app.try_state::<AppState>() {
-            let snapshot = {
-                let mut guard = match state.settings.lock() {
-                    Ok(g) => g,
-                    Err(_) => return,
-                };
-                guard.claude_session_key = Some(session_key);
-                // Unresolved: clear, so the previous account's org isn't reused.
-                let (uuid, name) = resolved_org.unzip();
-                guard.cached_org_uuid = uuid;
-                guard.claude_account_label = name.flatten();
-                guard.clone()
-            };
-            save_to_disk(&state.settings_path, &snapshot);
-            publish_settings(&app, &snapshot);
-        };
-
-        let _ = window.close();
-        let _ = refresh(&app, false).await;
-        break;
-    }
-}
-
-#[tauri::command]
-async fn claude_logout(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, AppState>,
-) -> Result<bool, String> {
-    let mut org = None;
-    let snapshot = {
-        let mut guard = state.settings.lock().map_err(|e| e.to_string())?;
-        guard.claude_session_key = None;
-        std::mem::swap(&mut org, &mut guard.cached_org_uuid);
-        guard.claude_account_label = None;
-        guard.clone()
-    };
-    save_to_disk(&state.settings_path, &snapshot);
-    publish_settings(&app, &snapshot);
-    if let (Ok(mut cache), Some(org)) = (state.claude_cache.lock(), org) {
-        cache.forget(&org, Utc::now());
-    }
-    refresh(&app, false).await?;
-    Ok(true)
+    });
 }
 
 fn flush_settings(state: &AppState) {
@@ -1183,6 +893,7 @@ pub fn run() {
                 refresh_lock: tokio::sync::Mutex::new(()),
             });
             window::create_tray(app.handle())?;
+            forget_claude_ai(app.handle().clone());
 
             let app_handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
@@ -1268,8 +979,6 @@ pub fn run() {
             get_settings,
             update_settings,
             accept_consent,
-            claude_login,
-            claude_logout,
             window::fit_height,
             window::open_settings,
             window::show_menu,
@@ -1320,15 +1029,5 @@ mod tests {
         // A limit the plan doesn't have stays absent.
         assert_eq!(later(None, None, 600), (None, None));
         assert_eq!(later(Some(3.0), None, 600), (Some(3.0), None));
-    }
-
-    #[test]
-    fn web_login_stands_in_only_for_the_same_account() {
-        assert!(web_login_may_stand_in(Some("a"), Some("a"), true));
-        assert!(!web_login_may_stand_in(Some("a"), Some("b"), true));
-        assert!(!web_login_may_stand_in(Some("a"), None, false));
-        // No CLI login at all: the web login is the only account there is.
-        assert!(web_login_may_stand_in(None, Some("b"), false));
-        assert!(!web_login_may_stand_in(None, Some("b"), true));
     }
 }

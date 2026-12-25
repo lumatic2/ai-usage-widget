@@ -6,22 +6,14 @@ use std::time::Duration;
 use crate::orca::ClaudeAccount;
 use crate::WindowSlice;
 
-const ORGS_URL: &str = "https://claude.ai/api/organizations";
-// The Claude Code OAuth token is rejected (403) by claude.ai/api/* — subscription
-// usage for that token lives on api.anthropic.com behind an oauth beta header.
-const OAUTH_USAGE_URL: &str = "https://api.anthropic.com/api/oauth/usage";
+const USAGE_URL: &str = "https://api.anthropic.com/api/oauth/usage";
 const OAUTH_BETA: &str = "oauth-2025-04-20";
-const USER_AGENT: &str =
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
-     (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ClaudeUsage {
     pub primary: WindowSlice,
     pub secondary: WindowSlice,
     pub scoped: Vec<ScopedWindow>,
-    /// Only meaningful on the cookie fallback path; empty for the OAuth path.
-    pub org_uuid: String,
 }
 
 impl ClaudeUsage {
@@ -35,7 +27,6 @@ impl ClaudeUsage {
             primary: self.primary.aged(elapsed),
             secondary: self.secondary.aged(elapsed),
             scoped: scoped.collect(),
-            org_uuid: self.org_uuid.clone(),
         }
     }
 
@@ -72,7 +63,7 @@ impl std::fmt::Display for ClaudeError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             ClaudeError::NotConfigured => write!(f, "Claude credentials not found"),
-            ClaudeError::SessionExpired => write!(f, "Claude session expired. Please log in again."),
+            ClaudeError::SessionExpired => write!(f, "Claude Code login expired"),
             ClaudeError::RateLimited(wait) => {
                 write!(f, "Rate limited, next try in {}m", wait.as_secs().div_ceil(60))
             }
@@ -118,7 +109,7 @@ struct ClaudeJson {
 pub struct Login {
     pub access_token: String,
     subscription_type: Option<String>,
-    pub organization_uuid: Option<String>,
+    organization_uuid: Option<String>,
     account_uuid: Option<String>,
     expires_at: i64,
     email: Option<String>,
@@ -183,7 +174,7 @@ impl Login {
 
     /// The organization is this one account. In a team, members have limits of
     /// their own.
-    pub fn is_personal(&self) -> bool {
+    fn is_personal(&self) -> bool {
         matches!(self.subscription_type.as_deref(), Some("pro" | "max"))
     }
 
@@ -228,34 +219,6 @@ fn resolve_login_in(user_dir: &Path, selected: Option<&ClaudeAccount>) -> Option
 
 fn request_timeout(timeout_ms: u64) -> Duration {
     Duration::from_millis(timeout_ms.max(15_000))
-}
-
-/// Parse `/api/organizations` response into (uuid, display name) of the first org.
-fn parse_first_org(body: &serde_json::Value) -> Option<(String, Option<String>)> {
-    let org = match body {
-        serde_json::Value::Array(arr) => arr.first()?,
-        serde_json::Value::Object(_) => body,
-        _ => return None,
-    };
-    let uuid = org
-        .get("uuid")
-        .and_then(|x| x.as_str())
-        .map(|s| s.to_string())
-        .filter(|s| !s.is_empty())?;
-    let name = org
-        .get("name")
-        .and_then(|x| x.as_str())
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
-    Some((uuid, name))
-}
-
-pub async fn resolve_org_with_cookie(
-    timeout_ms: u64,
-    session_key: &str,
-) -> Result<(String, Option<String>), ClaudeError> {
-    let body = fetch_json(&AuthHeader::Cookie(session_key), ORGS_URL, timeout_ms, 0).await?;
-    parse_first_org(&body).ok_or_else(|| ClaudeError::Other("Claude org UUID not found".into()))
 }
 
 fn seconds_until_rfc3339(s: &str) -> Option<i64> {
@@ -341,30 +304,20 @@ fn detect_permission_error(payload: &serde_json::Value) -> bool {
         || matches!(nested.as_deref(), Some("permission_error"))
 }
 
-enum AuthHeader<'a> {
-    Bearer(&'a str),
-    Cookie(&'a str),
-}
-
 async fn fetch_json(
-    auth: &AuthHeader<'_>,
-    url: &str,
+    token: &str,
     timeout_ms: u64,
     max_retries: u32,
 ) -> Result<serde_json::Value, ClaudeError> {
     let mut last_other: Option<ClaudeError> = None;
     for attempt in 0..=max_retries {
         let req = crate::http_client()
-            .get(url)
+            .get(USAGE_URL)
             .timeout(request_timeout(timeout_ms))
+            .bearer_auth(token)
+            .header("anthropic-beta", OAUTH_BETA)
             .header("Accept", "application/json")
-            .header("User-Agent", USER_AGENT);
-        let req = match auth {
-            AuthHeader::Bearer(t) => req
-                .header("Authorization", format!("Bearer {t}"))
-                .header("anthropic-beta", OAUTH_BETA),
-            AuthHeader::Cookie(c) => req.header("Cookie", format!("sessionKey={c}")),
-        };
+            .header("User-Agent", crate::USER_AGENT);
         let send_result = req.send().await;
         let resp = match send_result {
             Ok(r) => r,
@@ -431,24 +384,6 @@ async fn sleep_backoff(attempt: u32) {
     tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
 }
 
-fn org_usage_url(org_uuid: &str) -> String {
-    format!(
-        "https://claude.ai/api/organizations/{}/usage",
-        urlencoding(org_uuid)
-    )
-}
-
-fn urlencoding(s: &str) -> String {
-    s.bytes()
-        .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                (b as char).to_string()
-            }
-            _ => format!("%{b:02X}"),
-        })
-        .collect()
-}
-
 pub async fn fetch_usage(
     login: &Login,
     timeout_ms: u64,
@@ -459,45 +394,11 @@ pub async fn fetch_usage(
     if login.is_expired() {
         return Err(ClaudeError::SessionExpired);
     }
-    let payload = fetch_json(
-        &AuthHeader::Bearer(&login.access_token),
-        OAUTH_USAGE_URL,
-        timeout_ms,
-        max_retries,
-    )
-    .await?;
+    let payload = fetch_json(&login.access_token, timeout_ms, max_retries).await?;
     Ok(ClaudeUsage {
         primary: parse_window(payload.get("five_hour")),
         secondary: parse_window(payload.get("seven_day")),
         scoped: parse_scoped_windows(&payload),
-        org_uuid: String::new(),
-    })
-}
-
-pub async fn fetch_usage_with_cookie(
-    timeout_ms: u64,
-    max_retries: u32,
-    session_key: &str,
-    cached_org_uuid: Option<String>,
-) -> Result<ClaudeUsage, ClaudeError> {
-    let org_uuid = match cached_org_uuid {
-        Some(u) if !u.is_empty() => u,
-        _ => resolve_org_with_cookie(timeout_ms, session_key).await?.0,
-    };
-    let payload = fetch_json(
-        &AuthHeader::Cookie(session_key),
-        &org_usage_url(&org_uuid),
-        timeout_ms,
-        max_retries,
-    )
-    .await?;
-    Ok(ClaudeUsage {
-        primary: parse_window(payload.get("five_hour")),
-        secondary: parse_window(payload.get("seven_day")),
-        // claude.ai's org usage response carries the same `limits` array as
-        // the OAuth endpoint, so model-scoped windows work on this path too.
-        scoped: parse_scoped_windows(&payload),
-        org_uuid,
     })
 }
 
@@ -520,7 +421,7 @@ mod tests {
         assert!(is_login_rejected(403, Some(&serde_json::json!({ "error": "account_session_invalid" }))));
         assert!(is_login_rejected(200, Some(&refusal)));
         assert!(!is_login_rejected(200, Some(&serde_json::json!([{ "uuid": "org" }]))));
-        // A web page: Cloudflare, not claude.ai.
+        // A web page: Cloudflare, not the API.
         assert!(!is_login_rejected(403, None));
         assert!(!is_login_rejected(500, None));
     }

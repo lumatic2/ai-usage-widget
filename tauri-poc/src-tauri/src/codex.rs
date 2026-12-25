@@ -28,7 +28,6 @@ impl fmt::Display for CodexError {
 }
 
 const CHATGPT_USAGE_URL: &str = "https://chatgpt.com/backend-api/wham/usage";
-const USER_AGENT: &str = concat!("AIUsageWidget/", env!("CARGO_PKG_VERSION"), " (Tauri)");
 const CODEX_OAUTH_TOKEN_URL: &str = "https://auth.openai.com/oauth/token";
 const CODEX_OAUTH_CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
 
@@ -208,7 +207,7 @@ async fn send_with_retries(
             .timeout(timeout)
             .header("Accept", "application/json")
             .header("Authorization", format!("Bearer {token}"))
-            .header("User-Agent", USER_AGENT);
+            .header("User-Agent", crate::USER_AGENT);
         if !account_id.is_empty() {
             req = req.header("ChatGPT-Account-Id", account_id);
         }
@@ -279,7 +278,7 @@ async fn renew_token(
         .post(CODEX_OAUTH_TOKEN_URL)
         .timeout(timeout)
         .header("Accept", "application/json")
-        .header("User-Agent", USER_AGENT)
+        .header("User-Agent", crate::USER_AGENT)
         .form(&form)
         .send()
         .await

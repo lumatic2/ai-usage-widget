@@ -122,13 +122,7 @@ function renderError(panel, error) {
 function renderClaude(claude) {
   const panel = byId('claudePanel');
   const isOff = !claude.isConfigured || claude.needsLogin;
-  const canUseCli = claude.usesCliLogin || !claude.canSignInHere;
-  let notes;
-  if (!claude.isConfigured) {
-    notes = [t('claude.notSignedIn'), t(claude.canSignInHere ? 'claude.clickLoginBelow' : 'claude.runCli')];
-  } else if (claude.needsLogin) {
-    notes = claude.usesCliLogin ? [t('claude.expired'), t('claude.runCli')] : [t('claude.loginRequired'), t('claude.session')];
-  }
+  const notes = isOff ? [t(claude.isConfigured ? 'claude.expired' : 'claude.notSignedIn'), t('claude.runCli')] : undefined;
   renderHeader(panel, { account: claude.accountLabel, ageSeconds: claude.isCached ? claude.ageSeconds : null, error: claude.error });
   const models = isOff || !isShown('claudeModels') ? [] : claude.scoped;
   const cards = [
@@ -143,11 +137,6 @@ function renderClaude(claude) {
     }))
   ];
   panel.querySelector('.stack').replaceChildren(...cards);
-
-  byId('claudeLogin').hidden = !isOff || !(claude.usesCliLogin || claude.canSignInHere);
-  byId('claudeLoginButton').hidden = !claude.canSignInHere;
-  const cliHint = claude.canSignInHere ? 'claude.cliOrWebHint' : 'claude.cliHint';
-  byId('claudeLoginHint').textContent = t(canUseCli ? cliHint : 'claude.webHint');
   renderError(panel, isOff || claude.isCached ? null : claude.error);
 }
 
@@ -312,17 +301,6 @@ for (const banner of document.querySelectorAll('.error-banner')) {
     banner.hidden = true;
   });
 }
-
-byId('claudeLoginButton').addEventListener('click', async ({ target }) => {
-  target.disabled = true;
-  try {
-    await invoke('claude_login');
-  } catch (error) {
-    renderError(byId('claudePanel'), String(error));
-  } finally {
-    target.disabled = false;
-  }
-});
 
 // ---- first run
 

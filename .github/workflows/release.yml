@@ -8,6 +8,10 @@ on:
 
 permissions:
   contents: write
+  # For the proof of where the installers were built
+  id-token: write
+  attestations: write
+  artifact-metadata: write
 
 jobs:
   build:
@@ -56,10 +60,20 @@ jobs:
           tagName: ${{ github.ref_name }}
           releaseName: "AI Usage Widget ${{ github.ref_name }}"
           releaseBody: |
-            Windows portable build (unsigned). SmartScreen may flag the first launch — see the README.
+            ## Files
 
-            ## Artifacts
-            - `*-setup.exe` — NSIS installer (~4 MB)
-            - `*_x64_en-US.msi` — MSI installer (~6 MB)
+            - `AI-Usage-Widget-x64-setup.exe`: installer for your user account (recommended)
+            - `AI-Usage-Widget-x64.msi`: MSI package, for all users
+
+            The build is not signed, so SmartScreen may warn at the first start: **More info** → **Run anyway**.
+          # The same in every version, so that links to the latest one keep working
+          releaseAssetNamePattern: "AI-Usage-Widget-[arch][setup][ext]"
           releaseDraft: true
           prerelease: false
+
+      - name: Attest the installers
+        uses: actions/attest@v4
+        with:
+          subject-path: |
+            tauri-poc/src-tauri/target/release/bundle/nsis/*-setup.exe
+            tauri-poc/src-tauri/target/release/bundle/msi/*.msi

@@ -144,7 +144,6 @@ body {
 .reset-tag,
 .pc-users,
 .pc-waiting,
-.claude-login-hint,
 .no-quota,
 .nothing {
   background: rgba(18, 19, 25, 0.84);
@@ -153,7 +152,6 @@ body {
 .account-tag,
 .age-tag,
 .pc-waiting,
-.claude-login-hint,
 .no-quota,
 .nothing {
   width: fit-content;
@@ -501,43 +499,6 @@ body {
 
 .error-close:hover {
   background: rgba(90, 24, 24, 0.88);
-}
-
-.claude-login-wrap {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
-  padding: 8px;
-  margin-top: 18px;
-}
-
-.claude-login-btn {
-  border: 3px solid #2b1d48;
-  background: linear-gradient(180deg, #e0c4ff 0%, #8d61ff 48%, #6940d6 100%);
-  color: #fff8ff;
-  font-family: inherit;
-  font-size: 14px;
-  line-height: 1;
-  padding: 8px 18px;
-  cursor: pointer;
-  clip-path: polygon(6px 0, calc(100% - 6px) 0, 100% 6px, 100% calc(100% - 6px), calc(100% - 6px) 100%, 6px 100%, 0 calc(100% - 6px), 0 6px);
-}
-
-.claude-login-btn:hover {
-  filter: brightness(1.05);
-}
-
-.claude-login-btn:disabled {
-  cursor: wait;
-  filter: saturate(0.65);
-}
-
-.claude-login-hint {
-  color: #a8a8b6;
-  font-size: var(--text-small);
-  line-height: 1.2;
-  text-align: center;
 }
 
 /* ---- first run */

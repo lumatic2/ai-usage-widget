@@ -1,5 +1,5 @@
-//! The last reading of every Claude account, and which endpoints have to be left
-//! alone for now. Kept across restarts.
+//! The last reading of every Claude account, and which accounts Anthropic must not
+//! be asked about for now. Kept across restarts.
 //!
 //! Anthropic answers only a handful of usage calls an hour, counted over all
 //! programs signed in to the account (Claude Code, Orca, this widget). Asking
@@ -32,9 +32,9 @@ pub struct ClaudeCache {
     path: PathBuf,
     /// By account.
     readings: HashMap<String, Reading>,
-    /// By endpoint and account.
+    /// By account.
     refusals: HashMap<String, Refusals>,
-    /// Tokens and cookies the server no longer accepts. Secrets, so never saved.
+    /// Tokens the server no longer accepts. Secrets, so never saved.
     #[serde(skip)]
     rejected_logins: HashMap<String, DateTime<Utc>>,
 }
@@ -100,24 +100,19 @@ impl ClaudeCache {
         }
     }
 
-    pub fn forget(&mut self, account: &str, now: DateTime<Utc>) {
-        self.readings.remove(account);
-        self.save(now);
-    }
-
-    /// How long the endpoint still has to be left alone.
-    pub fn pause(&self, endpoint: &str, now: DateTime<Utc>) -> Option<Duration> {
-        let left = (self.refusals.get(endpoint)?.pause_until - now).to_std().ok()?;
+    /// How long the server must not be asked about the account.
+    pub fn pause(&self, account: &str, now: DateTime<Utc>) -> Option<Duration> {
+        let left = (self.refusals.get(account)?.pause_until - now).to_std().ok()?;
         (!left.is_zero() && left <= MAX_PAUSE).then_some(left)
     }
 
-    /// The endpoint refused and asked to wait for `asked`. Returns the pause.
-    pub fn refused(&mut self, endpoint: &str, asked: Duration, now: DateTime<Utc>) -> Duration {
-        let before = self.refusals.get(endpoint).map_or(0, |refusals| refusals.in_a_row);
+    /// The server refused and asked to wait for `asked`. Returns the pause.
+    pub fn refused(&mut self, account: &str, asked: Duration, now: DateTime<Utc>) -> Duration {
+        let before = self.refusals.get(account).map_or(0, |refusals| refusals.in_a_row);
         let shortest = PAUSES[(before as usize).min(PAUSES.len() - 1)];
         let pause = asked.clamp(shortest, MAX_PAUSE);
         let refusals = Refusals { in_a_row: before + 1, pause_until: now + pause };
-        self.refusals.insert(endpoint.to_string(), refusals);
+        self.refusals.insert(account.to_string(), refusals);
         self.save(now);
         pause
     }
@@ -133,8 +128,8 @@ impl ClaudeCache {
         self.rejected_logins.get(login).is_some_and(|at| now < *at + FRESH)
     }
 
-    pub fn answered(&mut self, endpoint: &str, now: DateTime<Utc>) {
-        if self.refusals.remove(endpoint).is_some() {
+    pub fn answered(&mut self, account: &str, now: DateTime<Utc>) {
+        if self.refusals.remove(account).is_some() {
             self.save(now);
         }
     }
@@ -247,23 +242,23 @@ mod tests {
         let path = cache_file("pauses");
         let mut now = Utc::now();
         let mut cache = ClaudeCache::load(path.clone());
-        assert_eq!(cache.pause("cli:a", now), None);
+        assert_eq!(cache.pause("a", now), None);
         for expected in [5, 15, 30, 60, 60] {
             // "Retry-After: 0" says nothing about when.
-            assert_eq!(cache.refused("cli:a", Duration::ZERO, now), minutes(expected));
+            assert_eq!(cache.refused("a", Duration::ZERO, now), minutes(expected));
             // A restart doesn't make it ask again.
             cache = ClaudeCache::load(path.clone());
-            assert_eq!(cache.pause("cli:a", now + minutes(1)), Some(minutes(expected - 1)));
-            assert_eq!(cache.pause("cli:b", now), None);
+            assert_eq!(cache.pause("a", now + minutes(1)), Some(minutes(expected - 1)));
+            assert_eq!(cache.pause("b", now), None);
             now += minutes(expected);
-            assert_eq!(cache.pause("cli:a", now), None);
+            assert_eq!(cache.pause("a", now), None);
         }
-        assert_eq!(cache.refused("cli:a", minutes(70), now), minutes(70));
+        assert_eq!(cache.refused("a", minutes(70), now), minutes(70));
         now += minutes(70);
-        cache.answered("cli:a", now);
-        assert_eq!(cache.refused("cli:a", minutes(7), now), minutes(7));
+        cache.answered("a", now);
+        assert_eq!(cache.refused("a", minutes(7), now), minutes(7));
         // A clock set back must not silence the panel for days.
-        assert_eq!(cache.pause("cli:a", now - minutes(60 * 24)), None);
+        assert_eq!(cache.pause("a", now - minutes(60 * 24)), None);
         std::fs::remove_file(path).unwrap();
     }
 }
