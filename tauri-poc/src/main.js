@@ -193,7 +193,8 @@ const nameOf = ({ who, what }) => (who && what && who !== what ? [who, what] : [
 function renderPcCell(cell, percent, text, users, about = '') {
   const bar = cell.querySelector('.pixel-bar');
   bar.classList.toggle('pixel-bar--disabled', percent === null);
-  setLevel(bar, percent);
+  // Microsoft calls a processor healthy up to 80% and critical from 90%.
+  setLevel(bar, percent, 80);
   bar.querySelector('.bar-value:not([id])').textContent = text;
   bar.querySelector('.bar-progress-fill').style.width = `${Math.min(100, percent ?? 0)}%`;
   cell.querySelector('.pc-users').replaceChildren(...users.slice(0, settings.pcUsers).map((user) => {

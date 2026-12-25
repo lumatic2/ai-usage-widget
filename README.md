@@ -121,7 +121,7 @@ No tokens are stored in this repository. Credentials stay on the local machine.
 
 <img src="./assets/pc-strip.png" width="780" alt="CPU, RAM and GPU with their biggest users" />
 
-The widget doesn't measure the PC itself. If a program of yours keeps `%USERPROFILE%\.local\state\heavy-gate\pc.json` up to date, a strip below the panels shows CPU, RAM and GPU, yellow from 70% and red from 90%, with the biggest users of each below. It also says when tasks are waiting for memory. Point at a bar to see all of its users. Without the file there is no strip.
+The widget doesn't measure the PC itself. If a program of yours keeps `%USERPROFILE%\.local\state\heavy-gate\pc.json` up to date, a strip below the panels shows CPU, RAM and GPU, yellow from 80% and red from 90%, with the biggest users of each below. It also says when tasks are waiting for memory. Point at a bar to see all of its users. Without the file there is no strip.
 
 ```json
 {
