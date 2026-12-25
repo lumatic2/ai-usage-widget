@@ -297,11 +297,11 @@ footer img { image-rendering: auto; }
   :root:lang(en) { --headline: min(60px, 9.4vw); }
   .story {
     grid-template-columns: [full-start] 16px [text-start widget-start] minmax(0, 1fr) [text-end widget-end] 16px [full-end];
-    grid-template-rows: auto auto var(--widget-height, 504px) repeat(3, auto);
+    grid-template-rows: auto auto var(--widget-height, 480px) repeat(3, auto);
   }
   .top { min-height: 68px; }
   /* The first screen ends with the widget. */
-  .hero { min-height: calc(100vh - 68px - var(--widget-height, 504px) - 44px); padding: 16px 0 28px; }
+  .hero { min-height: calc(100vh - 68px - var(--widget-height, 480px) - 44px); padding: 16px 0 28px; }
   .story::after { content: none; }
   .hero h1 { width: auto; max-width: none; }
   .hero p { margin: 20px 0; }
