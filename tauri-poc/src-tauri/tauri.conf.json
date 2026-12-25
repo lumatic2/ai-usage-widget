@@ -25,7 +25,8 @@
         "shadow": false,
         "skipTaskbar": true,
         "backgroundColor": "#00000000",
-        "visible": true
+        "visible": true,
+        "focus": false
       }
     ],
     "security": {

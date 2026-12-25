@@ -81,6 +81,11 @@ pub fn restore(app: &AppHandle, settings: &PublicSettings) {
     let _ = win.set_position(visible_position(&win, settings.x, settings.y));
     let _ = set_size(&win, settings, settings.width, settings.height.unwrap_or(FIRST_HEIGHT));
     let _ = win.set_always_on_top(settings.always_on_top);
+    // It opens without taking the keyboard from other programs. Only the question of
+    // the first start needs it.
+    if !settings.consent_accepted {
+        let _ = win.set_focus();
+    }
 }
 
 /// The given position, or the first one when it is on no connected monitor.
