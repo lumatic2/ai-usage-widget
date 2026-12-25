@@ -63,7 +63,7 @@ impl ClaudeCache {
         // An ended pause still counts towards the next one for a while.
         self.refusals.retain(|_, refusals| now <= refusals.pause_until + MAX_PAUSE);
         if let Ok(json) = serde_json::to_string(self) {
-            let _ = std::fs::write(&self.path, json);
+            let _ = crate::write_whole(&self.path, &json);
         }
     }
 

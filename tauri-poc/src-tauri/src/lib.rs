@@ -10,7 +10,8 @@ mod window;
 use chrono::{DateTime, Utc};
 use claude_cache::ClaudeCache;
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -288,13 +289,30 @@ fn load_from_disk(path: &PathBuf) -> PublicSettings {
     sanitize(saved.and_then(|raw| serde_json::from_str(&raw).ok()).unwrap_or_default())
 }
 
-fn save_to_disk(path: &PathBuf, settings: &PublicSettings) {
+fn save_to_disk(path: &Path, settings: &PublicSettings) {
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
     if let Ok(json) = serde_json::to_string_pretty(settings) {
-        let _ = std::fs::write(path, json);
+        let _ = write_whole(path, &json);
     }
+}
+
+/// A reader, or the next start after a power cut, finds the old text or the new one,
+/// never an empty file.
+fn write_whole(path: &Path, text: &str) -> std::io::Result<()> {
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let _guard = ONE_AT_A_TIME.lock();
+    let draft = path.with_extension("tmp");
+    let mut file = std::fs::File::create(&draft)?;
+    file.write_all(text.as_bytes())?;
+    file.sync_all()?;
+    drop(file);
+    std::fs::rename(&draft, path).or_else(|_| {
+        // Another program holds the file and allows no more than writing to it.
+        let _ = std::fs::remove_file(&draft);
+        std::fs::write(path, text)
+    })
 }
 
 /// The accounts the panels should show right now.
@@ -992,6 +1010,25 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_is_never_seen_half_written() {
+        let dir = std::env::temp_dir().join(format!("fuel-light-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        write_whole(&path, "0").unwrap();
+        let read = path.clone();
+        let reader = std::thread::spawn(move || {
+            (0..3000).filter_map(|_| std::fs::read_to_string(&read).ok()).all(|text| !text.is_empty())
+        });
+        for n in 1..100 {
+            write_whole(&path, &n.to_string()).unwrap();
+        }
+        assert!(reader.join().unwrap());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "99");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn settings_are_kept_usable() {
