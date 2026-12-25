@@ -23,7 +23,12 @@
     <meta property="og:image:height" content="630" />
     <meta name="twitter:card" content="summary_large_image" />
     <script type="application/ld+json">{{data}}</script>
-    <script>document.documentElement.style.setProperty('--px', `${1 / devicePixelRatio}px`);</script>
+    <script>
+      const setPx = () => document.documentElement.style.setProperty('--px', `${1 / devicePixelRatio}px`);
+      setPx();
+      addEventListener('resize', setPx);
+      document.documentElement.classList.toggle('is-windows', navigator.userAgent.includes('Windows'));
+    </script>
     <script src="{{root}}scene.js" defer></script>
     <script src="{{root}}desktop.js" defer></script>
   </head>
@@ -32,7 +37,7 @@
       <div class="story">
         <div class="scene" aria-hidden="true"><canvas id="scene"></canvas></div>
         <header class="top">
-          <a class="name" href="./"><img src="{{root}}icon.png" width="32" height="32" alt="" />{{name}}</a>
+          <a class="name" href="./"><img src="{{root}}icon.png" width="32" height="32" alt="" /><span>{{name}}</span></a>
           <nav>
             <a href="https://github.com/lumatic2/fuel-light">GitHub</a>
             <a href="{{otherPage}}" lang="{{otherLanguage}}" hreflang="{{otherLanguage}}">{{otherName}}</a>
@@ -42,8 +47,8 @@
           <h1>{{h1}}</h1>
           <p>{{lede}}</p>
           <div class="actions">
-            <a class="button" href="{{setup}}">{{download}}</a>
-            <a class="button button--second" href="#agent">{{agentLink}}</a>
+            <a class="button" href="{{setup}}"><span>{{download}}</span></a>
+            <a class="button button--second" href="#agent"><span>{{agentLink}}</span></a>
           </div>
           <small>{{small}}</small>
         </section>
@@ -68,8 +73,8 @@
           <p id="prompt">{{prompt}}</p>
         </div>
         <div class="actions">
-          <button class="button" id="copy" type="button" data-done="{{copied}}">{{copy}}</button>
-          <a class="button button--second" href="{{root}}install.md">{{steps}}</a>
+          <button class="button" id="copy" type="button" data-done="{{copied}}"><span>{{copy}}</span></button>
+          <a class="button button--second" href="{{root}}install.md"><span>{{steps}}</span></a>
         </div>
       </section>
 

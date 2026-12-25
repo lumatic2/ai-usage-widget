@@ -197,7 +197,8 @@ byId('closeSettings').addEventListener('click', () => { settingsWindow.hidden = 
 
 byId('copy').addEventListener('click', async ({ currentTarget: button }) => {
   await navigator.clipboard.writeText(byId('prompt').textContent);
-  const { textContent } = button;
-  button.textContent = button.dataset.done;
-  setTimeout(() => { button.textContent = textContent; }, 2000);
+  const label = button.firstElementChild;
+  const { textContent } = label;
+  label.textContent = button.dataset.done;
+  setTimeout(() => { label.textContent = textContent; }, 2000);
 });

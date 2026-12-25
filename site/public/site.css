@@ -56,7 +56,6 @@ h1 {
   font-size: round(var(--headline), 12 * var(--px));
   line-height: 1.12;
   text-wrap: balance;
-  text-shadow: var(--dot) var(--dot) 0 #1d1745, calc(var(--dot) * 2) calc(var(--dot) * 2) 0 #1d1745;
 }
 
 h2 {
@@ -64,6 +63,21 @@ h2 {
   font-size: round(var(--title), 12 * var(--px));
   line-height: 1.3;
   text-wrap: balance;
+}
+
+/* Windows blurs the sides of letters. The dots are whole pixels: this cuts the blur off
+   again. Not for a text with a ground of its own. */
+.is-windows {
+  --crisp: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='f' color-interpolation-filters='sRGB'%3E%3CfeComponentTransfer%3E%3CfeFuncA type='discrete' tableValues='0 0 1'/%3E%3C/feComponentTransfer%3E%3C/filter%3E%3C/svg%3E#f");
+}
+
+h2, p, dt, dd, time, footer nav, .window-title, .name span, .button span { filter: var(--crisp, none); }
+h1 { filter: var(--crisp,) drop-shadow(var(--dot) var(--dot) #1d1745) drop-shadow(var(--dot) var(--dot) #1d1745); }
+
+/* With an outline, as games have it: the sky behind them can be bright. */
+.top nav, .hero p, .hero small {
+  color: #fff8ea;
+  filter: var(--crisp,) drop-shadow(2px 0 #1d1745) drop-shadow(-2px 0 #1d1745) drop-shadow(0 2px #1d1745) drop-shadow(0 -2px #1d1745) drop-shadow(0 2px #1d1745);
 }
 
 /* ---- frames, drawn on 9 x 9 dots */
@@ -149,14 +163,6 @@ h2 {
 .hero h1 { width: max-content; max-width: calc(100% + 64px); }
 .hero p { max-width: 700px; margin: 32px 0; text-wrap: balance; }
 .hero small { display: block; margin-top: 20px; font-size: inherit; }
-
-/* Letters with an outline, as games have them: the sky behind them can be bright. */
-.top nav, .hero p, .hero small {
-  --o: 2px;
-  color: #fff8ea;
-  text-shadow: var(--o) 0 #1d1745, calc(-1 * var(--o)) 0 #1d1745, 0 var(--o) #1d1745, 0 calc(-1 * var(--o)) #1d1745,
-    var(--o) var(--o) #1d1745, calc(-1 * var(--o)) var(--o) #1d1745, var(--o) calc(-1 * var(--o)) #1d1745, calc(-1 * var(--o)) calc(-1 * var(--o)) #1d1745, 0 calc(2 * var(--o)) #1d1745;
-}
 
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; }
 
