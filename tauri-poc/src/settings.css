@@ -107,18 +107,6 @@ h2 {
   border-left: 1px solid #3a4252;
 }
 
-.segments--wide {
-  margin: 4px 0;
-}
-
-.segments--wide label {
-  flex: 1 1 0;
-}
-
-.segments--wide span {
-  padding: 3px 0;
-}
-
 .segments input:checked + span {
   background: #dfe4ee;
   color: #14171f;

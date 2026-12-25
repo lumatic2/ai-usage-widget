@@ -24,7 +24,6 @@ I run Claude Code and Codex side by side every day, and the answer to "do I have
 - Numbers turn yellow from 70% and red from 90%
 - Frameless transparent window, always on top. Drag it anywhere to move it, or its left or right edge to resize it; it is always as high as its content
 - Right click, or its icon at the end of the taskbar (Windows may put it behind `^`): hide or show it, refresh, settings, quit
-- Threshold-crossing native Windows toasts (30 / 60 / 80 / 90% by default)
 - Optional auto-launch at Windows login
 - English and Korean
 - Follows account switches within seconds, including accounts managed by [Orca](#orca-accounts)
@@ -38,7 +37,7 @@ I run Claude Code and Codex side by side every day, and the answer to "do I have
 - **Codex panel**: a Codex CLI login
 - **Claude panel**: a Claude Code login, or a claude.ai session (sign in via the widget)
 
-> **macOS / Linux**: not supported. The Rust/Tauri side is mostly portable, but the Windows-only pieces (NSIS+MSI bundle, `tauri-plugin-autostart` LaunchAgent path, `%APPDATA%` config dir, native toast surface) need rework. PRs welcome.
+> **macOS / Linux**: not supported. The Rust/Tauri side is mostly portable, but the Windows-only pieces (NSIS+MSI bundle, `tauri-plugin-autostart` LaunchAgent path, `%APPDATA%` config dir) need rework. PRs welcome.
 
 ## Quick Start (prebuilt)
 
@@ -81,8 +80,6 @@ They are stored at `%APPDATA%\com.lumatic2.ai-usage-widget\settings.json`. The f
 |---|---|
 | `displayMode` | `used` (current %) or `left` (default: `used`) |
 | `refreshIntervalMs` | Refresh interval in ms (10s–10min, clamped). Claude's limits are read [less often](#how-it-works) |
-| `enableUsageAlerts` | `true` / `false` |
-| `usageAlertThresholds` | Array of percentages, e.g. `[30,60,80,90]` (1–100, deduped) |
 | `openOnStartup` | Open widget at Windows login (writes a Run-key entry) |
 | `alwaysOnTop` | Stay on top of other windows |
 | `showClaude` / `showCodex` / `showGemini` | Show/hide each panel |
@@ -161,7 +158,7 @@ tauri-poc/
     ├── tauri.conf.json
     ├── capabilities/
     └── src/
-        ├── lib.rs          # builder, commands, refresh loop, alerts, autostart sync
+        ├── lib.rs          # builder, commands, refresh loop, autostart sync
         ├── window.rs       # size and place of the windows, tray icon, menu
         ├── codex.rs        # ChatGPT usage fetch
         ├── claude.rs       # Claude usage fetch (bearer + cookie)

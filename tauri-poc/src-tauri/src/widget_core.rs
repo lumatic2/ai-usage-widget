@@ -31,49 +31,6 @@ pub fn compute_display_percent(used_percent: Option<f64>, mode: &str) -> u32 {
     }
 }
 
-pub fn sanitize_thresholds(thresholds: Vec<u32>) -> Vec<u32> {
-    let mut filtered: Vec<u32> = thresholds
-        .into_iter()
-        .filter(|t| (1..=100).contains(t))
-        .collect();
-    filtered.sort_unstable();
-    filtered.dedup();
-    filtered
-}
-
-pub fn sanitize_thresholds_with_default(thresholds: Vec<u32>) -> Vec<u32> {
-    let cleaned = sanitize_thresholds(thresholds);
-    if cleaned.is_empty() {
-        vec![30, 60, 80, 90]
-    } else {
-        cleaned
-    }
-}
-
-pub fn crossed_thresholds(previous: Option<f64>, current: Option<f64>, thresholds: &[u32]) -> Vec<u32> {
-    let (Some(p), Some(c)) = (previous, current) else {
-        return Vec::new();
-    };
-    if !p.is_finite() || !c.is_finite() {
-        return Vec::new();
-    }
-    thresholds
-        .iter()
-        .copied()
-        .filter(|t| p < f64::from(*t) && c >= f64::from(*t))
-        .collect()
-}
-
-pub fn did_usage_window_reset(previous: Option<f64>, current: Option<f64>) -> bool {
-    let (Some(p), Some(c)) = (previous, current) else {
-        return false;
-    };
-    if !p.is_finite() || !c.is_finite() {
-        return false;
-    }
-    c + 5.0 < p
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -111,61 +68,5 @@ mod tests {
         assert_eq!(compute_display_percent(Some(20.0), "left"), 80);
         assert_eq!(compute_display_percent(None, "left"), 100);
         assert_eq!(compute_display_percent(Some(120.0), "used"), 100);
-    }
-
-    #[test]
-    fn sanitize_thresholds_clamps_dedups_sorts() {
-        assert_eq!(
-            sanitize_thresholds(vec![80, 30, 60, 80, 0, 101, 90]),
-            vec![30, 60, 80, 90]
-        );
-        assert_eq!(sanitize_thresholds(vec![]), Vec::<u32>::new());
-        assert_eq!(sanitize_thresholds(vec![100, 1]), vec![1, 100]);
-    }
-
-    #[test]
-    fn sanitize_thresholds_with_default_falls_back() {
-        assert_eq!(
-            sanitize_thresholds_with_default(vec![]),
-            vec![30, 60, 80, 90]
-        );
-        assert_eq!(
-            sanitize_thresholds_with_default(vec![0, 101]),
-            vec![30, 60, 80, 90]
-        );
-        assert_eq!(
-            sanitize_thresholds_with_default(vec![50, 75]),
-            vec![50, 75]
-        );
-    }
-
-    #[test]
-    fn crossed_thresholds_returns_just_crossings() {
-        assert_eq!(
-            crossed_thresholds(Some(25.0), Some(65.0), &[30, 60, 80, 90]),
-            vec![30, 60]
-        );
-        assert_eq!(
-            crossed_thresholds(Some(60.0), Some(60.0), &[60]),
-            Vec::<u32>::new()
-        );
-        assert_eq!(
-            crossed_thresholds(Some(59.9), Some(60.0), &[60]),
-            vec![60]
-        );
-        assert_eq!(
-            crossed_thresholds(None, Some(95.0), &[30, 60, 90]),
-            Vec::<u32>::new()
-        );
-    }
-
-    #[test]
-    fn did_usage_window_reset_detects_meaningful_drops() {
-        assert!(did_usage_window_reset(Some(80.0), Some(2.0)));
-        assert!(!did_usage_window_reset(Some(80.0), Some(78.0)));
-        assert!(!did_usage_window_reset(Some(80.0), Some(76.0))); // 4 < 5 threshold
-        assert!(did_usage_window_reset(Some(80.0), Some(74.0))); // 6 ≥ 5
-        assert!(!did_usage_window_reset(None, Some(0.0)));
-        assert!(!did_usage_window_reset(Some(f64::NAN), Some(0.0)));
     }
 }

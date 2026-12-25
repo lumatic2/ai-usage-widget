@@ -10,17 +10,6 @@ let hasPc = false;
 let lastSent = Promise.resolve();
 let onTheWay = 0;
 
-const activeThresholds = () => (settings.enableUsageAlerts ? settings.usageAlertThresholds : []);
-
-function createThresholds() {
-  const offered = new Set([30, 40, 50, 60, 70, 80, 90, 100, ...settings.usageAlertThresholds]);
-  byId('thresholds').replaceChildren(...[...offered].sort((a, b) => a - b).map((percent) => {
-    const label = document.createElement('label');
-    label.innerHTML = `<input type="checkbox" data-threshold="${percent}" /><span>${percent}%</span>`;
-    return label;
-  }));
-}
-
 function render() {
   setLanguage(settings.language);
   const has = { pc: hasPc, webLogin: settings.hasWebLogin };
@@ -33,7 +22,6 @@ function render() {
     else input.value = value;
   }
   for (const input of all('[data-part]')) input.checked = !settings.hidden.includes(input.dataset.part);
-  for (const input of all('[data-threshold]')) input.checked = activeThresholds().includes(Number(input.dataset.threshold));
 
   for (const group of all('[data-of]')) {
     for (const input of group.querySelectorAll('input')) input.disabled = !settings[group.dataset.of];
@@ -67,10 +55,6 @@ document.addEventListener('change', ({ target }) => {
   const partial = {};
   if (target.dataset.part) {
     partial.hidden = all('[data-part]').filter((input) => !input.checked).map((input) => input.dataset.part);
-  } else if (target.dataset.threshold) {
-    const chosen = all('[data-threshold]').filter((input) => input.checked).map((input) => Number(input.dataset.threshold));
-    partial.enableUsageAlerts = chosen.length > 0;
-    if (chosen.length) partial.usageAlertThresholds = chosen;
   } else if (target.type === 'checkbox') {
     partial[target.dataset.setting] = target.checked;
   } else {
@@ -91,7 +75,6 @@ byId('quit').addEventListener('click', () => invoke('quit'));
   settings = first;
   hasPc = pc !== null;
   byId('version').textContent = `v${version}`;
-  createThresholds();
   render();
   window.__TAURI__.event.listen('settings', ({ payload }) => receive(payload));
   // The window appears once it knows its height.

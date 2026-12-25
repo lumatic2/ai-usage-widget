@@ -26,7 +26,6 @@ const PC_INTERVAL: Duration = Duration::from_secs(5);
 const ORCA_INTERVAL: Duration = Duration::from_secs(5 * 60);
 use tauri::{Emitter, Manager, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_autostart::ManagerExt;
-use tauri_plugin_notification::NotificationExt;
 
 /// What can be switched off within the panels. The pages use the same names.
 const PARTS: [&str; 11] = [
@@ -119,11 +118,6 @@ struct WidgetState {
     codex: Option<CodexState>,
     claude: Option<ClaudeState>,
     gemini: Option<GeminiState>,
-    /// Which accounts the numbers belong to — internal, for alert bookkeeping.
-    #[serde(skip)]
-    claude_key: String,
-    #[serde(skip)]
-    codex_key: String,
 }
 
 #[derive(Serialize, Clone, Default, Debug)]
@@ -156,8 +150,6 @@ struct PublicSettings {
     hidden: Vec<String>,
     #[serde(default = "default_ui_scale")]
     ui_scale: f32,
-    enable_usage_alerts: bool,
-    usage_alert_thresholds: Vec<u32>,
     refresh_interval_ms: u64,
     open_on_startup: bool,
     always_on_top: bool,
@@ -221,8 +213,6 @@ impl Default for PublicSettings {
             pc_users: default_pc_users(),
             hidden: Vec::new(),
             ui_scale: 1.0,
-            enable_usage_alerts: true,
-            usage_alert_thresholds: vec![30, 60, 80, 90],
             refresh_interval_ms: 60_000,
             open_on_startup: true,
             always_on_top: true,
@@ -247,7 +237,6 @@ struct AppState {
     settings_path: PathBuf,
     /// Window moves only mark this; the watcher writes the file.
     settings_dirty: AtomicBool,
-    alert_state: Mutex<UsageAlertState>,
     last_codex_good: Mutex<Option<Cached<codex::CodexUsage>>>,
     claude_cache: Mutex<ClaudeCache>,
     /// Last account selection successfully read from Orca.
@@ -304,38 +293,6 @@ fn read_cache<T: Clone>(
     let elapsed = cached.fetched_at.elapsed();
     (cached.account_key == account_key && elapsed <= LAST_GOOD_TTL)
         .then(|| (cached.usage.clone(), elapsed))
-}
-
-#[derive(Default)]
-struct UsageAlertState {
-    codex: AccountAlerts,
-    claude: AccountAlerts,
-}
-
-#[derive(Default)]
-struct AccountAlerts {
-    account_key: String,
-    primary: WindowAlertSlot,
-    secondary: WindowAlertSlot,
-}
-
-impl AccountAlerts {
-    /// Alerts already shown for one account say nothing about another.
-    fn for_account(&mut self, account_key: &str) -> &mut Self {
-        if self.account_key != account_key {
-            *self = AccountAlerts {
-                account_key: account_key.to_string(),
-                ..AccountAlerts::default()
-            };
-        }
-        self
-    }
-}
-
-#[derive(Default)]
-struct WindowAlertSlot {
-    last_value: Option<f64>,
-    notified: std::collections::BTreeSet<u32>,
 }
 
 fn load_from_disk(path: &PathBuf) -> PublicSettings {
@@ -490,13 +447,7 @@ async fn build_widget_state(
 ) -> WidgetState {
     let state = app.state::<AppState>();
     if !settings.consent_accepted {
-        return WidgetState {
-            codex: None,
-            claude: None,
-            gemini: None,
-            claude_key: String::new(),
-            codex_key: String::new(),
-        };
+        return WidgetState { codex: None, claude: None, gemini: None };
     }
     let accounts = resolve_accounts(&state, settings);
     let codex_future = async {
@@ -523,13 +474,7 @@ async fn build_widget_state(
         }
     };
     let (codex, claude, gemini) = tokio::join!(codex_future, claude_future, gemini_future);
-    WidgetState {
-        codex,
-        claude,
-        gemini,
-        codex_key: accounts.codex_key(),
-        claude_key: accounts.claude_key,
-    }
+    WidgetState { codex, claude, gemini }
 }
 
 async fn fetch_codex_panel(
@@ -691,25 +636,6 @@ fn sync_autostart(app: &tauri::AppHandle, want_enabled: bool) {
     }
 }
 
-/// The highest threshold newly reached. Lower ones reached in the same step
-/// are marked as done rather than announced one by one.
-fn check_thresholds(
-    slot: &mut WindowAlertSlot,
-    used_percent: Option<f64>,
-    thresholds: &[u32],
-) -> Option<u32> {
-    let value = used_percent?;
-    if widget_core::did_usage_window_reset(slot.last_value, used_percent) {
-        slot.notified.clear();
-    }
-    slot.last_value = Some(value);
-    thresholds
-        .iter()
-        .copied()
-        .filter(|t| value >= f64::from(*t) && slot.notified.insert(*t))
-        .max()
-}
-
 /// Fetch and publish the limits of the current accounts.
 async fn refresh(app: &tauri::AppHandle, now: bool) -> Result<(), String> {
     let state = app.state::<AppState>();
@@ -720,7 +646,7 @@ async fn refresh(app: &tauri::AppHandle, now: bool) -> Result<(), String> {
     }
     let settings = state.settings.lock().map_err(|e| e.to_string())?.clone();
     let widget_state = build_widget_state(app, &settings, now).await;
-    emit_usage_update(app, &settings, widget_state);
+    let _ = app.emit("widget-state", widget_state);
     Ok(())
 }
 
@@ -739,122 +665,6 @@ fn settings(app: &tauri::AppHandle) -> PublicSettings {
 /// Words outside of the pages, in the chosen language.
 fn text(app: &tauri::AppHandle, english: &'static str, korean: &'static str) -> &'static str {
     if settings(app).language == "ko" { korean } else { english }
-}
-
-fn emit_usage_update(app: &tauri::AppHandle, settings: &PublicSettings, state: WidgetState) {
-    dispatch_alerts(app, settings, &state);
-    let _ = app.emit("widget-state", state);
-}
-
-fn dispatch_alerts(app: &tauri::AppHandle, settings: &PublicSettings, state: &WidgetState) {
-    if !settings.enable_usage_alerts {
-        return;
-    }
-    let Some(app_state) = app.try_state::<AppState>() else { return; };
-    let mut alerts = Vec::new();
-    {
-        let Ok(mut guard) = app_state.alert_state.lock() else { return; };
-        let guard = &mut *guard;
-        let thresholds = &settings.usage_alert_thresholds;
-        let panels = [
-            (
-                "Codex",
-                &mut guard.codex,
-                &state.codex_key,
-                state.codex.as_ref().map(|panel| (&panel.primary, &panel.secondary)),
-            ),
-            (
-                "Claude",
-                &mut guard.claude,
-                &state.claude_key,
-                state.claude.as_ref().map(|panel| (&panel.primary, &panel.secondary)),
-            ),
-        ];
-        for (name, alerts_shown, account_key, limits) in panels {
-            let Some((primary, secondary)) = limits else { continue };
-            // No reading, no news — and the account may be unknown just now.
-            if primary.used_percent.is_none() && secondary.used_percent.is_none() {
-                continue;
-            }
-            let shown = alerts_shown.for_account(account_key);
-            for (limit, slot, usage) in [
-                (Limit::FiveHour, &mut shown.primary, primary),
-                (Limit::Weekly, &mut shown.secondary, secondary),
-            ] {
-                if settings.hidden.contains(&limit.part(name)) {
-                    continue;
-                }
-                if let Some(percent) = check_thresholds(slot, usage.used_percent, thresholds) {
-                    alerts.push(limit.alert(
-                        name,
-                        percent,
-                        usage.reset_after_seconds,
-                        settings.language == "ko",
-                    ));
-                }
-            }
-        }
-    }
-    for (title, text) in alerts {
-        let toast = app.notification().builder().title(title);
-        let _ = match text {
-            Some(text) => toast.body(text),
-            None => toast,
-        }
-        .show();
-    }
-}
-
-#[derive(Clone, Copy)]
-enum Limit {
-    FiveHour,
-    Weekly,
-}
-
-impl Limit {
-    /// Its name in [`PARTS`].
-    fn part(self, panel: &str) -> String {
-        let limit = match self {
-            Limit::FiveHour => "FiveHour",
-            Limit::Weekly => "Weekly",
-        };
-        format!("{}{limit}", panel.to_lowercase())
-    }
-
-    /// Title and text of the notification. Without a text if nobody knows when the
-    /// limit resets.
-    fn alert(
-        self,
-        panel: &str,
-        percent: u32,
-        reset_after_seconds: Option<i64>,
-        in_korean: bool,
-    ) -> (String, Option<String>) {
-        let limit = match (self, in_korean) {
-            (Limit::FiveHour, true) => "5시간",
-            (Limit::Weekly, true) => "주간",
-            (Limit::FiveHour, false) => "5-hour",
-            (Limit::Weekly, false) => "weekly",
-        };
-        let title = if in_korean {
-            format!("{panel} {limit} 한도 {percent}% 사용")
-        } else {
-            format!("{panel} {limit} limit: {percent}% used")
-        };
-        let text = reset_after_seconds.map(|seconds| {
-            let minutes = seconds.max(0) / 60;
-            let (days, hours, minutes) = (minutes / 1440, minutes / 60 % 24, minutes % 60);
-            match (days, hours, in_korean) {
-                (0, 0, true) => format!("{minutes}분 뒤에 리셋됩니다."),
-                (0, _, true) => format!("{hours}시간 {minutes}분 뒤에 리셋됩니다."),
-                (_, _, true) => format!("{days}일 {hours}시간 뒤에 리셋됩니다."),
-                (0, 0, false) => format!("Resets in {minutes}m."),
-                (0, _, false) => format!("Resets in {hours}h {minutes}m."),
-                (_, _, false) => format!("Resets in {days}d {hours}h."),
-            }
-        });
-        (title, text)
-    }
 }
 
 async fn fetch_claude_cookie(
@@ -1065,14 +875,13 @@ fn clamp_u64(v: u64, min: u64, max: u64) -> u64 {
     v.clamp(min, max)
 }
 
-use widget_core::{normalize_display_mode, sanitize_thresholds_with_default};
+use widget_core::normalize_display_mode;
 
 fn sanitize(mut s: PublicSettings) -> PublicSettings {
     s.refresh_interval_ms = clamp_u64(s.refresh_interval_ms, 10_000, 10 * 60 * 1000);
     s.fetch_timeout_ms = clamp_u64(s.fetch_timeout_ms, 2_000, 60_000);
     s.fetch_retries = s.fetch_retries.min(5);
     s.display_mode = normalize_display_mode(&s.display_mode);
-    s.usage_alert_thresholds = sanitize_thresholds_with_default(s.usage_alert_thresholds);
     if !s.ui_scale.is_finite() {
         s.ui_scale = 1.0;
     }
@@ -1109,15 +918,11 @@ fn merge_partial(current: &PublicSettings, partial: &serde_json::Value) -> Publi
             next.hidden = parts.iter().filter_map(|part| part.as_str().map(String::from)).collect();
         }
         if let Some(v) = o.get("uiScale").and_then(|x| x.as_f64()) { next.ui_scale = v as f32; }
-        if let Some(v) = o.get("enableUsageAlerts").and_then(|x| x.as_bool()) { next.enable_usage_alerts = v; }
         if let Some(v) = o.get("refreshIntervalMs").and_then(|x| x.as_u64()) { next.refresh_interval_ms = v; }
         if let Some(v) = o.get("openOnStartup").and_then(|x| x.as_bool()) { next.open_on_startup = v; }
         if let Some(v) = o.get("alwaysOnTop").and_then(|x| x.as_bool()) { next.always_on_top = v; }
         if let Some(v) = o.get("language").and_then(|x| x.as_str()) { next.language = v.to_string(); }
         if let Some(v) = o.get("claudeSource").and_then(|x| x.as_str()) { next.claude_source = v.to_string(); }
-        if let Some(arr) = o.get("usageAlertThresholds").and_then(|x| x.as_array()) {
-            next.usage_alert_thresholds = arr.iter().filter_map(|n| n.as_u64().map(|x| x as u32)).collect();
-        }
     }
     sanitize(next)
 }
@@ -1371,7 +1176,6 @@ pub fn run() {
                 settings: Mutex::new(loaded),
                 settings_path,
                 settings_dirty: AtomicBool::new(false),
-                alert_state: Mutex::new(UsageAlertState::default()),
                 last_codex_good: Mutex::new(None),
                 claude_cache: Mutex::new(claude_cache),
                 orca: Mutex::new(orca::Selection::default()),
@@ -1479,51 +1283,6 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn alerts_announce_the_highest_new_threshold_once() {
-        let mut slot = WindowAlertSlot::default();
-        let limits = [30, 60, 90];
-        assert_eq!(check_thresholds(&mut slot, Some(97.0), &limits), Some(90));
-        assert_eq!(check_thresholds(&mut slot, Some(98.0), &limits), None);
-        assert_eq!(check_thresholds(&mut slot, None, &limits), None);
-        // Window reset: thresholds count again.
-        assert_eq!(check_thresholds(&mut slot, Some(2.0), &limits), None);
-        assert_eq!(check_thresholds(&mut slot, Some(31.0), &limits), Some(30));
-    }
-
-    #[test]
-    fn alerts_start_over_for_another_account() {
-        let mut alerts = AccountAlerts::default();
-        let slot = &mut alerts.for_account("a").primary;
-        assert_eq!(check_thresholds(slot, Some(40.0), &[30]), Some(30));
-        let slot = &mut alerts.for_account("a").primary;
-        assert_eq!(check_thresholds(slot, Some(41.0), &[30]), None);
-        let slot = &mut alerts.for_account("b").primary;
-        assert_eq!(check_thresholds(slot, Some(41.0), &[30]), Some(30));
-    }
-
-    #[test]
-    fn alerts_say_which_limit_and_when_it_ends() {
-        let alert = |limit: Limit, reset, in_korean| {
-            let (title, text) = limit.alert("Claude", 80, reset, in_korean);
-            text.map_or(title.clone(), |text| format!("{title} | {text}"))
-        };
-        assert_eq!(
-            alert(Limit::Weekly, Some(526_000), false),
-            "Claude weekly limit: 80% used | Resets in 6d 2h."
-        );
-        assert_eq!(
-            alert(Limit::FiveHour, Some(7_500), true),
-            "Claude 5시간 한도 80% 사용 | 2시간 5분 뒤에 리셋됩니다."
-        );
-        assert_eq!(alert(Limit::FiveHour, None, false), "Claude 5-hour limit: 80% used");
-        for panel in ["Claude", "Codex"] {
-            for limit in [Limit::FiveHour, Limit::Weekly] {
-                assert!(PARTS.contains(&limit.part(panel).as_str()));
-            }
-        }
-    }
 
     #[test]
     fn settings_are_kept_usable() {
