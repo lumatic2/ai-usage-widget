@@ -165,7 +165,8 @@ window.desktop = {
   connect: (page, version) => ({
     core: {
       async invoke(command, values) {
-        if (command === 'fit_height') {
+        // While the widget is not shown yet, its page has no height.
+        if (command === 'fit_height' && values.height) {
           const height = `${values.height / page.devicePixelRatio}px`;
           page.frameElement.style.height = height;
           if (page.frameElement === widget) story.style.setProperty('--widget-height', height);
