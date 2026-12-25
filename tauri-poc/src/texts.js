@@ -18,7 +18,6 @@ const TEXTS = {
     reset: (left) => `reset ${left}`,
     resetAt: (time) => `Resets ${time}`,
     age: (age) => `${age} ago`,
-    'pc.noReading': 'no reading',
     'pc.waiting': (n, longest) => `${n} waiting for memory · ${longest}`,
     'pc.gpu': (temperature, load) => `Temperature ${temperature}, load ${load}`,
 
@@ -28,6 +27,7 @@ const TEXTS = {
     'firstRun.itemCodex': '<code>~/.codex/auth.json</code> (Codex login)',
     'firstRun.itemClaude': '<code>~/.claude/.credentials.json</code>, <code>~/.claude.json</code> (Claude Code login and account)',
     'firstRun.itemOrca': 'if Orca is installed: which account it has selected, and that account\'s login',
+    'firstRun.itemPc': 'CPU, memory and GPU use of the running programs',
     'firstRun.detailPromise': 'Each login goes only to the company it belongs to, to ask for your limits. The widget keeps no copy of them. It renews an expired Codex login in place.',
     'firstRun.quit': 'Quit',
     'firstRun.continue': 'Continue',
@@ -83,7 +83,6 @@ const TEXTS = {
     reset: (left) => `리셋 ${left}`,
     resetAt: (time) => `${time}에 리셋`,
     age: (age) => `${age} 전`,
-    'pc.noReading': '측정 없음',
     'pc.waiting': (n, longest) => `메모리 기다리는 작업 ${n}개 · ${longest}`,
     'pc.gpu': (temperature, load) => `온도 ${temperature}, 사용률 ${load}`,
 
@@ -93,6 +92,7 @@ const TEXTS = {
     'firstRun.itemCodex': '<code>~/.codex/auth.json</code> (Codex 로그인)',
     'firstRun.itemClaude': '<code>~/.claude/.credentials.json</code>, <code>~/.claude.json</code> (Claude Code 로그인과 계정)',
     'firstRun.itemOrca': 'Orca가 설치돼 있으면 선택된 계정과 그 계정의 로그인',
+    'firstRun.itemPc': '실행 중인 프로그램의 CPU, 메모리, GPU 사용량',
     'firstRun.detailPromise': '각 로그인은 그것을 발급한 회사에 한도를 물을 때만 보냅니다. 위젯이 따로 저장하지도 않습니다. 만료된 Codex 로그인은 원래 파일에서 갱신합니다.',
     'firstRun.quit': '끄기',
     'firstRun.continue': '계속',

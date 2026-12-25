@@ -10,7 +10,9 @@ Shows for each AI tool:
 - `WEEKLY` usage, plus model-specific weekly limits
 - Reset timers for each limit
 
-<img src="./assets/widget-screenshot.png" width="780" alt="The widget with a Claude and a Codex panel" />
+And below them, how busy the PC is: [CPU, RAM and GPU](#pc-strip), with what keeps them busy.
+
+<img src="./assets/widget-screenshot.png" width="780" alt="The widget with a Claude and a Codex panel, and CPU, RAM and GPU below" />
 
 ## Why
 
@@ -28,7 +30,7 @@ I run Claude Code and Codex side by side every day, and the answer to "do I have
 - English and Korean
 - Follows account switches within seconds, including accounts managed by [Orca](#orca-accounts)
 - Keeps the last reading (up to 3 h) and says how old it is — a network blip or a rate limit doesn't blank the widget
-- Optional [PC strip](#pc-strip): CPU, RAM, GPU, and what keeps them busy
+- [PC strip](#pc-strip): CPU, RAM and GPU, yellow from 80% and red from 90%
 
 ## Requirements
 
@@ -108,7 +110,7 @@ They are stored at `%APPDATA%\com.lumatic2.ai-usage-widget\settings.json`. The f
 | `openOnStartup` | Start with Windows (default: `true`). It writes a Run-key entry, but not before you agree to the question of the first start |
 | `alwaysOnTop` | Stay on top of other windows |
 | `showClaude` / `showCodex` / `showGemini` | Show/hide each panel |
-| `showPc` | Show the [PC strip](#pc-strip) if there is something to show (default: `true`) |
+| `showPc` | Show the [PC strip](#pc-strip) (default: `true`) |
 | `pcUsers` | How many of the biggest users to name below each PC bar (0–5, default: 1) |
 | `hidden` | What is switched off within the panels: `claudeFiveHour`, `claudeWeekly`, `claudeModels`, `codexFiveHour`, `codexWeekly`, `pcCpu`, `pcRam`, `pcGpu`, `pcWaiting`, `account`, `reset` |
 | `uiScale` | Size (0.7–1.5) |
@@ -142,9 +144,12 @@ No tokens are stored in this repository. Credentials stay on the local machine.
 
 ### PC strip
 
-<img src="./assets/pc-strip.png" width="780" alt="CPU, RAM and GPU with their biggest users" />
+CPU, RAM and GPU, each with the program that uses most of it. Point at a bar to see the five biggest. The widget measures them every 5 seconds while you can see it, and needs no special rights for that.
 
-The widget doesn't measure the PC itself. If a program of yours keeps `%USERPROFILE%\.local\state\heavy-gate\pc.json` up to date, a strip below the panels shows CPU, RAM and GPU, yellow from 80% and red from 90%, with the biggest users of each below. It also says when tasks are waiting for memory. Point at a bar to see all of its users. Without the file there is no strip.
+- All that comes with Windows counts as one program, `Windows`
+- The GPU is as busy as its busiest engine (3D, video, copy and so on), like in the Task Manager. With several graphics cards it is the busiest one. The temperature is there if the driver tells it
+
+A program of yours can measure instead, for example if it knows the project that a compiler works for. It keeps `%USERPROFILE%\.local\state\heavy-gate\pc.json` up to date, and the widget shows what is in there as long as it is no older than 30 seconds. It can also list the tasks that are waiting for memory.
 
 ```json
 {
@@ -156,7 +161,7 @@ The widget doesn't measure the PC itself. If a program of yours keeps `%USERPROF
 }
 ```
 
-`t` (when it was measured) and `since` are Unix times; a file older than 30 seconds is not shown. `top` is sorted, biggest first. `gpu` may be `null`, and `cpu.cores` and `gpu.top` may be missing. Replace the file as a whole: write a new one next to it, then rename that.
+`t` (when it was measured) and `since` are Unix times. `top` is sorted, biggest first. `gpu` may be `null`, and `cpu.cores`, `gpu.temp`, `gpu.top` and `waiting` may be missing. Replace the file as a whole: write a new one next to it, then rename that.
 
 ## Security
 
@@ -189,7 +194,8 @@ tauri-poc/
         ├── claude.rs       # Claude usage fetch
         ├── claude_cache.rs # last Claude readings, pauses after a 429
         ├── orca.rs         # account selected in Orca, and its Claude reading
-        └── pc.rs           # the PC's load, measured by another program
+        ├── pc.rs           # how busy the PC is: from the file of another program, or measured
+        └── meter.rs        # measures it
 ```
 
 ## License

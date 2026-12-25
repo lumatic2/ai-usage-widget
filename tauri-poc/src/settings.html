@@ -28,16 +28,16 @@
         <div class="row">
           <label class="panel"><input class="switch" type="checkbox" data-setting="showGemini" />Gemini</label>
         </div>
-        <div class="row" data-needs="pc">
+        <div class="row">
           <label class="panel"><input class="switch" type="checkbox" data-setting="showPc" />PC</label>
           <div class="chips" data-of="showPc">
             <label class="chip steel"><input type="checkbox" data-part="pcCpu" /><span>CPU</span></label>
             <label class="chip steel"><input type="checkbox" data-part="pcRam" /><span data-text="settings.ram"></span></label>
             <label class="chip steel"><input type="checkbox" data-part="pcGpu" /><span>GPU</span></label>
-            <label class="chip steel"><input type="checkbox" data-part="pcWaiting" /><span data-text="settings.waiting"></span></label>
+            <label class="chip steel" data-needs="waiting"><input type="checkbox" data-part="pcWaiting" /><span data-text="settings.waiting"></span></label>
           </div>
         </div>
-        <div class="row" data-needs="pc">
+        <div class="row">
           <span data-text="settings.pcUsers"></span>
           <div class="segments" data-of="showPc">
             <label><input type="radio" name="pcUsers" value="0" data-setting="pcUsers" /><span data-text="settings.none"></span></label>

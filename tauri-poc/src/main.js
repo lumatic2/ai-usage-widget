@@ -4,8 +4,8 @@ const listen = (event, run) => window.__TAURI__.event.listen(event, ({ payload }
 const byId = (id) => document.getElementById(id);
 
 let settings;
-// As they last came: the limits of the panels that are switched on, and since when;
-// the load, null if nothing measures this PC.
+// As they last came: the limits of the panels that are switched on, and since when; how
+// busy the PC is.
 let limits;
 let limitsSince = 0;
 let pc;
@@ -188,13 +188,13 @@ function renderLimits() {
   renderGemini(limits?.gemini ?? UNREAD);
 }
 
-// ---- the PC's load
+// ---- how busy the PC is
 
 const gigabytes = (mb) => (mb / 1024).toFixed(mb < 10240 ? 1 : 0);
 const nameOf = ({ who, what }) => (who && what && who !== what ? [who, what] : [who || what]);
 
-// `users`: [{ who, what, amount }], the biggest first.
-function renderPcCell(cell, percent, text, users, about = '') {
+// `percent` is null while unknown; `users`: [{ who, what, amount }], the biggest first.
+function renderPcCell(cell, percent = null, text = '--', users = [], about = '') {
   cell.classList.toggle('is-off', percent === null);
   // Microsoft calls a processor healthy up to 80% and critical from 90%.
   setLevel(cell, percent, 80);
@@ -212,22 +212,18 @@ function renderPcCell(cell, percent, text, users, about = '') {
 }
 
 function renderPc() {
-  const load = pc?.load;
-  const parts = { pcCpu: Boolean(pc), pcRam: Boolean(pc), pcGpu: Boolean(pc && (!load || load.gpu)), pcWaiting: Boolean(load?.waiting.length) };
+  const parts = { pcCpu: true, pcRam: true, pcGpu: !pc || Boolean(pc.gpu), pcWaiting: Boolean(pc?.waiting?.length) };
   for (const [part, isThere] of Object.entries(parts)) byId(part).hidden = !isThere || !isShown(part);
   byId('pcStrip').hidden = !settings.showPc || Object.keys(parts).every((part) => byId(part).hidden);
   const hasPanel = settings.showClaude || settings.showCodex || settings.showGemini;
-  byId('nothing').hidden = hasPanel || !byId('pcStrip').hidden || pc === undefined;
+  byId('nothing').hidden = hasPanel || !byId('pcStrip').hidden;
   if (byId('pcStrip').hidden) return;
 
-  if (!load) {
-    // The program has stopped.
-    for (const part of ['pcCpu', 'pcRam', 'pcGpu']) renderPcCell(byId(part), null, '--', [], t('pc.noReading'));
-    byId('pcTemperature').textContent = '--';
-    setLevel(byId('pcTemperature'), null);
+  if (!pc) {
+    for (const part of ['pcCpu', 'pcRam', 'pcGpu']) renderPcCell(byId(part));
     return;
   }
-  const { cpu, ram, gpu, waiting } = load;
+  const { cpu, ram, gpu, waiting } = pc;
   const share = (percent) => `${percent < 1 ? '<1' : Math.round(percent)}%`;
   renderPcCell(byId('pcCpu'), cpu.pct, `${Math.round(cpu.pct)}%`, cpu.top.map((user) => ({ ...user, amount: share((user.cores / cpu.cores) * 100) })));
   renderPcCell(
@@ -237,12 +233,15 @@ function renderPc() {
     ram.top.map((user) => ({ ...user, amount: `${gigabytes(user.mb)} GB` }))
   );
   if (gpu) {
+    // Not every graphics card tells its temperature.
+    const hasTemperature = Number.isFinite(gpu.temp);
     const [temperature, percent] = [`${Math.round(gpu.temp)}°C`, `${Math.round(gpu.pct)}%`];
-    renderPcCell(byId('pcGpu'), gpu.pct, percent, gpu.top.map((user) => ({ ...user, amount: share(user.pct) })), t('pc.gpu', temperature, percent));
+    renderPcCell(byId('pcGpu'), gpu.pct, percent, gpu.top.map((user) => ({ ...user, amount: share(user.pct) })), hasTemperature ? t('pc.gpu', temperature, percent) : '');
+    byId('pcTemperature').hidden = !hasTemperature;
     byId('pcTemperature').textContent = temperature;
     setLevel(byId('pcTemperature'), gpu.temp, 75, 85);
   }
-  if (waiting.length) {
+  if (waiting?.length) {
     const since = (task) => duration(Math.max(60, Date.now() / 1000 - task.since));
     const longest = waiting.reduce((first, task) => (task.since < first.since ? task : first));
     byId('pcWaiting').firstElementChild.textContent = t('pc.waiting', waiting.length, since(longest));

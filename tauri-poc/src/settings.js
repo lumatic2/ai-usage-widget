@@ -4,7 +4,7 @@ const byId = (id) => document.getElementById(id);
 const all = (selector) => [...document.querySelectorAll(selector)];
 
 let settings;
-// What the rows with `data-needs` are for.
+// What the choices with `data-needs` are for.
 let there = {};
 // Changes are sent one after the other. Until the last one has arrived, any answer is
 // older than what the window shows.
@@ -27,7 +27,7 @@ function render() {
     for (const input of group.querySelectorAll('input')) input.disabled = !settings[group.dataset.of];
   }
   // One panel has to stay.
-  const panels = all('.panel input').filter((input) => !input.closest('[hidden]'));
+  const panels = all('.panel input');
   for (const input of panels) input.disabled = input.checked && panels.filter((panel) => panel.checked).length === 1;
 }
 
@@ -72,7 +72,7 @@ byId('quit').addEventListener('click', () => invoke('quit'));
 (async () => {
   const [first, pc, orca, version] = await Promise.all([invoke('get_settings'), invoke('get_pc'), invoke('has_orca'), invoke('plugin:app|version')]);
   settings = first;
-  there = { pc: pc !== null, orca };
+  there = { waiting: Boolean(pc?.waiting), orca };
   byId('version').textContent = `v${version}`;
   render();
   window.__TAURI__.event.listen('settings', ({ payload }) => receive(payload));

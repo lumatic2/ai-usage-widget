@@ -2,6 +2,7 @@ mod claude;
 mod claude_cache;
 mod codex;
 mod gemini;
+mod meter;
 mod orca;
 mod pc;
 mod widget_core;
@@ -13,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{mpsc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 /// How long an old reading may stand in when no newer one can be had. Longer than
@@ -160,7 +161,7 @@ struct PublicSettings {
     show_codex: bool,
     #[serde(default = "default_show_gemini")]
     show_gemini: bool,
-    /// Shown only if something measures the PC. See [`pc`].
+    /// How busy the PC is, see [`pc`].
     #[serde(default = "default_show_pc")]
     show_pc: bool,
     /// How many of the biggest users to name below each PC bar.
@@ -257,6 +258,10 @@ struct AppState {
     /// One refresh at a time, so a slow one can't overwrite a newer account's
     /// numbers.
     refresh_lock: tokio::sync::Mutex<()>,
+    /// How busy the PC was last.
+    pc: tokio::sync::watch::Sender<Option<pc::Load>>,
+    /// Asks for the PC's load at once.
+    pc_wanted: mpsc::Sender<()>,
 }
 
 impl AppState {
@@ -781,15 +786,35 @@ async fn get_initial_state(app: tauri::AppHandle, state: tauri::State<'_, AppSta
     Ok(build_widget_state(&app, &s, false).await)
 }
 
-/// `None`: there is no PC strip.
-fn read_pc(app: &tauri::AppHandle) -> Option<pc::Pc> {
-    let may_read = app.state::<AppState>().settings.lock().is_ok_and(|s| s.consent_accepted);
-    may_read.then(pc::read).flatten()
+/// Measures the PC while somebody can see it, on a thread of its own: a busy Windows takes
+/// its time to answer.
+fn follow_pc(app: tauri::AppHandle, wanted: mpsc::Receiver<()>) {
+    std::thread::spawn(move || {
+        let mut reader = pc::Reader::default();
+        loop {
+            let settings = settings(&app);
+            if settings.consent_accepted && settings.show_pc && window::is_visible(&app) {
+                let load = reader.read();
+                let _ = app.emit("pc", &load);
+                app.state::<AppState>().pc.send_replace(load);
+            }
+            if wanted.recv_timeout(PC_INTERVAL) == Err(mpsc::RecvTimeoutError::Disconnected) {
+                return;
+            }
+        }
+    });
 }
 
 #[tauri::command]
-async fn get_pc(app: tauri::AppHandle) -> Option<pc::Pc> {
-    read_pc(&app)
+async fn get_pc(state: tauri::State<'_, AppState>) -> Result<Option<pc::Load>, String> {
+    let mut load = state.pc.subscribe();
+    if state.settings.lock().is_ok_and(|s| s.consent_accepted && s.show_pc) {
+        // The first reading takes a moment.
+        let first = load.wait_for(Option::is_some);
+        let _ = tokio::time::timeout(Duration::from_secs(2), first).await;
+    }
+    let load = load.borrow().clone();
+    Ok(load)
 }
 
 /// Without it there is no choice of Claude accounts.
@@ -831,6 +856,9 @@ async fn update_settings(
         window::update_language(&app);
     }
     window::fit_width(&app, &previous, &next);
+    if next.show_pc && !previous.show_pc {
+        let _ = state.pc_wanted.send(());
+    }
     if needs_reading(&previous, &next) {
         refresh_in_background(&app, false);
     }
@@ -858,6 +886,7 @@ async fn accept_consent(
     save_to_disk(&state.settings_path, &snapshot);
     sync_autostart(&app, snapshot.open_on_startup);
     window::fit_width(&app, &previous, &snapshot);
+    let _ = state.pc_wanted.send(());
     refresh_in_background(&app, false);
     Ok(publish_settings(&app, snapshot))
 }
@@ -917,6 +946,7 @@ pub fn run() {
             // Nothing is registered for someone who hasn't agreed to the widget.
             sync_autostart(app.handle(), loaded.consent_accepted && loaded.open_on_startup);
 
+            let (pc_wanted, wanted) = mpsc::channel();
             app.manage(AppState {
                 settings: Mutex::new(loaded),
                 settings_path,
@@ -926,6 +956,8 @@ pub fn run() {
                 orca: Mutex::new(orca::Selection::default()),
                 orca_answer: Mutex::new(None),
                 refresh_lock: tokio::sync::Mutex::new(()),
+                pc: tokio::sync::watch::Sender::new(None),
+                pc_wanted,
             });
             window::create_tray(app.handle())?;
             forget_claude_ai(app.handle().clone());
@@ -944,18 +976,7 @@ pub fn run() {
                 }
             });
 
-            let pc_handle = app.handle().clone();
-            tauri::async_runtime::spawn(async move {
-                let mut last = None;
-                loop {
-                    tokio::time::sleep(PC_INTERVAL).await;
-                    let pc = read_pc(&pc_handle);
-                    if pc != last {
-                        let _ = pc_handle.emit("pc", &pc);
-                        last = pc;
-                    }
-                }
-            });
+            follow_pc(app.handle().clone(), wanted);
 
             // Follow account switches in Orca, `claude` and `codex` right away
             // instead of at the next interval.

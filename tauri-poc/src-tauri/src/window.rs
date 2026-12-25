@@ -331,7 +331,7 @@ pub async fn show_menu(window: WebviewWindow) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-fn is_visible(app: &AppHandle) -> bool {
+pub fn is_visible(app: &AppHandle) -> bool {
     main_window(app).is_some_and(|win| {
         win.is_visible().unwrap_or(false) && !win.is_minimized().unwrap_or(false)
     })
@@ -347,6 +347,8 @@ pub fn show(app: &AppHandle) {
     let _ = win.show();
     let _ = win.set_focus();
     update_tray_menu(app);
+    // Nobody measured the PC meanwhile.
+    let _ = app.state::<AppState>().pc_wanted.send(());
 }
 
 fn hide(app: &AppHandle) {

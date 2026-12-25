@@ -10,7 +10,8 @@ At every refresh, once you have chosen to go on at the first start:
 - the login of Claude Code (`%USERPROFILE%\.claude\.credentials.json`), and the e-mail address, the plan and the ids of the account (`%USERPROFILE%\.claude.json`)
 - if [Orca](https://github.com/stablyai/orca) is installed: which accounts are selected in it, their logins, and the Claude usage that Orca has read
 - if you switch Gemini on: the login of the Gemini CLI (`%USERPROFILE%\.gemini\oauth_creds.json`)
-- if you have the file for the [PC strip](README.md#pc-strip): the load of the PC, and the names of the programs that use it most
+
+Every 5 seconds while you can see it, for the [PC strip](README.md#pc-strip): how busy the PC is, and the names of the running programs with what each of them uses of the processor, the memory and the graphics card. It only shows them. It doesn't store them or send them anywhere. If you switch the strip off, it doesn't read them.
 
 ## What it sends
 
