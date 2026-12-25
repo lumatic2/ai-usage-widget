@@ -1,6 +1,6 @@
 # Fuel Light
 
-A small Windows widget that shows how much of your **Claude Code** and **Codex** limits is used, side by side.
+A small Windows widget that shows how much of your **Claude Code** and **Codex** limits is used, side by side. Try it in the browser: [widget.askewly.com](https://widget.askewly.com)
 
 A small transparent Tauri window that stays on top — draggable, always visible, ~16MB exe.
 
