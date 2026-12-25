@@ -1,8 +1,9 @@
 use chrono::DateTime;
-use serde::Deserialize;
-use std::path::PathBuf;
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use crate::orca::ClaudeAccount;
 use crate::WindowSlice;
 
 const ORGS_URL: &str = "https://claude.ai/api/organizations";
@@ -14,30 +15,56 @@ const USER_AGENT: &str =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
      (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ClaudeUsage {
     pub primary: WindowSlice,
     pub secondary: WindowSlice,
     pub scoped: Vec<ScopedWindow>,
     /// Only meaningful on the cookie fallback path; empty for the OAuth path.
     pub org_uuid: String,
-    pub account_label: Option<String>,
+}
+
+impl ClaudeUsage {
+    /// See [`WindowSlice::aged`].
+    pub fn aged(&self, elapsed: Duration) -> ClaudeUsage {
+        let scoped = self.scoped.iter().map(|scoped| ScopedWindow {
+            label: scoped.label.clone(),
+            window: scoped.window.aged(elapsed),
+        });
+        ClaudeUsage {
+            primary: self.primary.aged(elapsed),
+            secondary: self.secondary.aged(elapsed),
+            scoped: scoped.collect(),
+            org_uuid: self.org_uuid.clone(),
+        }
+    }
+
+    /// How many limits have a percentage.
+    pub fn known_limits(&self) -> usize {
+        let scoped = self.scoped.iter().map(|scoped| &scoped.window);
+        [&self.primary, &self.secondary]
+            .into_iter()
+            .chain(scoped)
+            .filter(|window| window.used_percent.is_some())
+            .count()
+    }
 }
 
 /// Model-scoped usage window (e.g. the Fable-only weekly limit) from the
 /// `limits` array of the OAuth usage response.
-#[derive(Debug, Clone, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ScopedWindow {
     pub label: String,
-    pub used_percent: Option<f64>,
-    pub reset_after_seconds: Option<i64>,
+    #[serde(flatten)]
+    pub window: WindowSlice,
 }
 
 #[derive(Debug)]
 pub enum ClaudeError {
     NotConfigured,
     SessionExpired,
+    /// Refused with 429; the server asked to wait this long (0 if it didn't say).
+    RateLimited(Duration),
     Other(String),
 }
 
@@ -46,102 +73,144 @@ impl std::fmt::Display for ClaudeError {
         match self {
             ClaudeError::NotConfigured => write!(f, "Claude credentials not found"),
             ClaudeError::SessionExpired => write!(f, "Claude session expired. Please log in again."),
+            ClaudeError::RateLimited(wait) => {
+                write!(f, "Rate limited, next try in {}m", wait.as_secs().div_ceil(60))
+            }
             ClaudeError::Other(s) => write!(f, "{s}"),
         }
     }
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct OauthBlock {
-    #[serde(default, rename = "accessToken")]
     access_token: Option<String>,
-    #[serde(default, rename = "subscriptionType")]
     subscription_type: Option<String>,
+    organization_uuid: Option<String>,
+    account_uuid: Option<String>,
+    expires_at: Option<i64>,
 }
 
 #[derive(Deserialize)]
 struct CredentialsFile {
-    #[serde(default, rename = "claudeAiOauth")]
+    #[serde(rename = "claudeAiOauth")]
     claude_ai_oauth: Option<OauthBlock>,
 }
 
-pub struct ClaudeCredentials {
-    pub access_token: String,
-    pub subscription_type: Option<String>,
-}
-
-fn claude_home() -> PathBuf {
-    let profile = std::env::var("USERPROFILE")
-        .or_else(|_| std::env::var("HOME"))
-        .unwrap_or_default();
-    PathBuf::from(profile).join(".claude")
-}
-
 #[derive(Deserialize)]
-pub struct OauthAccount {
-    #[serde(default, rename = "emailAddress")]
-    pub email_address: Option<String>,
+struct OauthAccount {
+    #[serde(rename = "emailAddress")]
+    email_address: Option<String>,
 }
 
 #[derive(Deserialize)]
 struct ClaudeJson {
-    #[serde(default, rename = "oauthAccount")]
+    #[serde(rename = "oauthAccount")]
     oauth_account: Option<OauthAccount>,
 }
 
-/// Account identity of the current Claude Code login (`~/.claude.json`).
-/// This file is rewritten on `claude login`, so it always matches the
-/// access token in `.credentials.json` — unlike the widget's cached org UUID.
-pub fn load_account_info() -> Option<OauthAccount> {
-    let path = account_info_path();
-    let raw = std::fs::read_to_string(&path).ok()?;
-    let parsed: ClaudeJson = serde_json::from_str(&raw).ok()?;
-    parsed.oauth_account
+/// A Claude Code login: the token plus whose it is.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Login {
+    pub access_token: String,
+    subscription_type: Option<String>,
+    pub organization_uuid: Option<String>,
+    account_uuid: Option<String>,
+    expires_at: i64,
+    email: Option<String>,
+    /// The `.claude.json` naming the account when `email` isn't known.
+    account_info: PathBuf,
 }
 
-pub fn account_info_path() -> PathBuf {
-    let profile = std::env::var("USERPROFILE")
-        .or_else(|_| std::env::var("HOME"))
-        .unwrap_or_default();
-    PathBuf::from(profile).join(".claude.json")
+fn non_empty(s: Option<String>) -> Option<String> {
+    s.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
 }
 
-pub fn current_account_email() -> Option<String> {
-    load_account_info()
-        .and_then(|account| account.email_address)
-        .map(|email| email.trim().to_ascii_lowercase())
-        .filter(|email| !email.is_empty())
-}
-
-/// Rewritten by `claude login` — watched by lib.rs to follow account switches.
-pub fn credentials_path() -> PathBuf {
-    claude_home().join(".credentials.json")
-}
-
-pub fn load_credentials() -> Option<ClaudeCredentials> {
-    let path = credentials_path();
-    let raw = std::fs::read_to_string(&path).ok()?;
-    let parsed: CredentialsFile = serde_json::from_str(&raw).ok()?;
-    let oauth = parsed.claude_ai_oauth?;
-    let subscription_type = oauth
-        .subscription_type
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
-    let token = oauth.access_token?.trim().to_string();
-    if token.is_empty() {
-        return None;
+impl Login {
+    fn read(config_dir: &Path, account_info: PathBuf) -> Option<Login> {
+        let raw = std::fs::read_to_string(config_dir.join(".credentials.json")).ok()?;
+        let oauth = serde_json::from_str::<CredentialsFile>(&raw).ok()?.claude_ai_oauth?;
+        Some(Login {
+            access_token: non_empty(oauth.access_token)?,
+            subscription_type: non_empty(oauth.subscription_type),
+            organization_uuid: non_empty(oauth.organization_uuid),
+            account_uuid: non_empty(oauth.account_uuid),
+            expires_at: oauth.expires_at.unwrap_or(i64::MAX),
+            email: None,
+            account_info,
+        })
     }
-    Some(ClaudeCredentials {
-        access_token: token,
-        subscription_type,
-    })
+
+    fn email(&self) -> Option<String> {
+        self.email.clone().or_else(|| {
+            let raw = std::fs::read_to_string(&self.account_info).ok()?;
+            let parsed: ClaudeJson = serde_json::from_str(&raw).ok()?;
+            non_empty(parsed.oauth_account?.email_address)
+        })
+    }
+
+    /// Email and plan, as shown on the panel.
+    pub fn label(&self) -> Option<String> {
+        self.email().map(|email| match &self.subscription_type {
+            Some(plan) => format!("{email} · {plan}"),
+            None => email,
+        })
+    }
+
+    /// Stable identity of the account: survives token refreshes, changes on a
+    /// switch. `.claude.json` is only parsed for logins without an account UUID.
+    pub fn account_key(&self) -> String {
+        let person = self.account_uuid.clone().or_else(|| self.email());
+        account_key(self.organization_uuid.as_deref(), person.as_deref())
+    }
+
+    /// The organization is this one account. In a team, members have limits of
+    /// their own.
+    pub fn is_personal(&self) -> bool {
+        matches!(self.subscription_type.as_deref(), Some("pro" | "max"))
+    }
+
+    fn is_expired(&self) -> bool {
+        self.expires_at <= chrono::Utc::now().timestamp_millis()
+    }
 }
 
-fn build_client(timeout_ms: u64) -> Result<reqwest::Client, ClaudeError> {
-    reqwest::Client::builder()
-        .timeout(Duration::from_millis(timeout_ms.max(15_000)))
-        .build()
-        .map_err(|e| ClaudeError::Other(e.to_string()))
+pub fn account_key(organization: Option<&str>, person: Option<&str>) -> String {
+    format!("{}/{}", organization.unwrap_or_default(), person.unwrap_or_default())
+}
+
+/// The login behind the Orca-selected account, or Claude Code's own login when
+/// Orca selects none.
+pub fn resolve_login(selected: Option<&ClaudeAccount>) -> Option<Login> {
+    resolve_login_in(&crate::home_dir(), selected)
+}
+
+fn resolve_login_in(user_dir: &Path, selected: Option<&ClaudeAccount>) -> Option<Login> {
+    let default = Login::read(&user_dir.join(".claude"), user_dir.join(".claude.json"));
+    let Some(account) = selected else {
+        return default;
+    };
+    // Orca can run an account straight from ~/.claude, leaving no token in the
+    // managed home — accept the default login only if it is that same account.
+    let default = default.filter(|login| {
+        login.organization_uuid.is_some()
+            && login.organization_uuid == account.organization_uuid
+            && (login.is_personal()
+                || login.email().zip(account.email.as_ref()).is_some_and(|(a, b)| a.eq_ignore_ascii_case(b)))
+    });
+    let managed = Login::read(&account.home, account.home.join(".claude.json"));
+    let mut login = managed.into_iter().chain(default).max_by_key(|l| l.expires_at)?;
+    if login.organization_uuid.is_none() {
+        login.organization_uuid = account.organization_uuid.clone();
+    }
+    if login.organization_uuid == account.organization_uuid {
+        login.email = account.email.clone();
+    }
+    Some(login)
+}
+
+fn request_timeout(timeout_ms: u64) -> Duration {
+    Duration::from_millis(timeout_ms.max(15_000))
 }
 
 /// Parse `/api/organizations` response into (uuid, display name) of the first org.
@@ -164,36 +233,11 @@ fn parse_first_org(body: &serde_json::Value) -> Option<(String, Option<String>)>
     Some((uuid, name))
 }
 
-async fn resolve_org(
-    client: &reqwest::Client,
-    auth: &AuthHeader<'_>,
+pub async fn resolve_org_with_cookie(
+    timeout_ms: u64,
+    session_key: &str,
 ) -> Result<(String, Option<String>), ClaudeError> {
-    let req = client
-        .get(ORGS_URL)
-        .header("Accept", "application/json")
-        .header("User-Agent", USER_AGENT);
-    let req = match auth {
-        AuthHeader::Bearer(t) => req.header("Authorization", format!("Bearer {t}")),
-        AuthHeader::Cookie(c) => req.header("Cookie", format!("sessionKey={c}")),
-    };
-    let resp = req
-        .send()
-        .await
-        .map_err(|e| ClaudeError::Other(e.to_string()))?;
-    let status = resp.status();
-    if status.as_u16() == 401 || status.as_u16() == 403 {
-        return Err(ClaudeError::SessionExpired);
-    }
-    if !status.is_success() {
-        return Err(ClaudeError::Other(format!(
-            "Claude organizations request failed: {}",
-            status.as_u16()
-        )));
-    }
-    let body: serde_json::Value = resp
-        .json()
-        .await
-        .map_err(|e| ClaudeError::Other(format!("organizations parse error: {e}")))?;
+    let body = fetch_json(&AuthHeader::Cookie(session_key), ORGS_URL, timeout_ms, 0).await?;
     parse_first_org(&body).ok_or_else(|| ClaudeError::Other("Claude org UUID not found".into()))
 }
 
@@ -254,11 +298,16 @@ fn parse_scoped_windows(payload: &serde_json::Value) -> Vec<ScopedWindow> {
                 .and_then(seconds_until_rfc3339);
             Some(ScopedWindow {
                 label,
-                used_percent,
-                reset_after_seconds,
+                window: WindowSlice { used_percent, reset_after_seconds },
             })
         })
         .collect()
+}
+
+/// Whether the answer means that the login is no longer accepted. Cloudflare turns
+/// programs away with a 403, too, but with a web page: that says nothing about it.
+fn is_login_rejected(status: u16, payload: Option<&serde_json::Value>) -> bool {
+    status == 401 || payload.is_some_and(|p| status == 403 || detect_permission_error(p))
 }
 
 fn detect_permission_error(payload: &serde_json::Value) -> bool {
@@ -280,16 +329,17 @@ enum AuthHeader<'a> {
     Cookie(&'a str),
 }
 
-async fn fetch_usage_payload_inner(
-    client: &reqwest::Client,
+async fn fetch_json(
     auth: &AuthHeader<'_>,
     url: &str,
+    timeout_ms: u64,
     max_retries: u32,
 ) -> Result<serde_json::Value, ClaudeError> {
     let mut last_other: Option<ClaudeError> = None;
     for attempt in 0..=max_retries {
-        let req = client
+        let req = crate::http_client()
             .get(url)
+            .timeout(request_timeout(timeout_ms))
             .header("Accept", "application/json")
             .header("User-Agent", USER_AGENT);
         let req = match auth {
@@ -317,6 +367,9 @@ async fn fetch_usage_payload_inner(
             }
         };
         let status = resp.status();
+        if status.as_u16() == 429 {
+            return Err(ClaudeError::RateLimited(retry_after(resp.headers())));
+        }
         let body_text = match resp.text().await {
             Ok(t) => t,
             Err(e) => return Err(ClaudeError::Other(e.to_string())),
@@ -326,13 +379,12 @@ async fn fetch_usage_payload_inner(
         } else {
             serde_json::from_str(&body_text).ok()
         };
-        let permission_error = payload.as_ref().map(detect_permission_error).unwrap_or(false);
-        if status.as_u16() == 401 || status.as_u16() == 403 || permission_error {
+        if is_login_rejected(status.as_u16(), payload.as_ref()) {
             return Err(ClaudeError::SessionExpired);
         }
         if !status.is_success() {
             let code = status.as_u16();
-            let retryable = code == 429 || code >= 500;
+            let retryable = code >= 500;
             if retryable && attempt < max_retries {
                 sleep_backoff(attempt).await;
                 last_other = Some(ClaudeError::Other(format!(
@@ -347,6 +399,14 @@ async fn fetch_usage_payload_inner(
         return payload.ok_or_else(|| ClaudeError::Other("Claude usage response was empty".into()));
     }
     Err(last_other.unwrap_or_else(|| ClaudeError::Other("Claude usage request failed".into())))
+}
+
+fn retry_after(headers: &reqwest::header::HeaderMap) -> Duration {
+    let seconds = headers
+        .get("retry-after")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.trim().parse().ok());
+    Duration::from_secs(seconds.unwrap_or(0))
 }
 
 async fn sleep_backoff(attempt: u32) {
@@ -372,48 +432,29 @@ fn urlencoding(s: &str) -> String {
         .collect()
 }
 
-pub async fn fetch_usage(timeout_ms: u64, max_retries: u32) -> Result<ClaudeUsage, ClaudeError> {
-    let creds = load_credentials().ok_or(ClaudeError::NotConfigured)?;
-    let client = build_client(timeout_ms)?;
-    // The OAuth usage endpoint is account-scoped — no org UUID involved, so the
-    // response always belongs to the *current* Claude Code login.
-    let payload = fetch_usage_payload_inner(
-        &client,
-        &AuthHeader::Bearer(&creds.access_token),
+pub async fn fetch_usage(
+    login: &Login,
+    timeout_ms: u64,
+    max_retries: u32,
+) -> Result<ClaudeUsage, ClaudeError> {
+    // Only Claude Code may renew this token: refreshing rotates it, which would
+    // sign the CLI out.
+    if login.is_expired() {
+        return Err(ClaudeError::SessionExpired);
+    }
+    let payload = fetch_json(
+        &AuthHeader::Bearer(&login.access_token),
         OAUTH_USAGE_URL,
+        timeout_ms,
         max_retries,
     )
     .await?;
-    let email = current_account_email();
-    let account_label = email.map(|e| match &creds.subscription_type {
-        Some(sub) => format!("{e} · {sub}"),
-        None => e,
-    });
     Ok(ClaudeUsage {
         primary: parse_window(payload.get("five_hour")),
         secondary: parse_window(payload.get("seven_day")),
         scoped: parse_scoped_windows(&payload),
         org_uuid: String::new(),
-        account_label,
     })
-}
-
-async fn fetch_usage_payload_with_cookie(
-    client: &reqwest::Client,
-    session_key: &str,
-    org_uuid: &str,
-    max_retries: u32,
-) -> Result<serde_json::Value, ClaudeError> {
-    let url = org_usage_url(org_uuid);
-    fetch_usage_payload_inner(client, &AuthHeader::Cookie(session_key), &url, max_retries).await
-}
-
-pub async fn resolve_org_with_cookie(
-    timeout_ms: u64,
-    session_key: &str,
-) -> Result<(String, Option<String>), ClaudeError> {
-    let client = build_client(timeout_ms)?;
-    resolve_org(&client, &AuthHeader::Cookie(session_key)).await
 }
 
 pub async fn fetch_usage_with_cookie(
@@ -422,15 +463,17 @@ pub async fn fetch_usage_with_cookie(
     session_key: &str,
     cached_org_uuid: Option<String>,
 ) -> Result<ClaudeUsage, ClaudeError> {
-    let client = build_client(timeout_ms)?;
-    let (org_uuid, account_label) = match cached_org_uuid {
-        Some(u) if !u.is_empty() => (u, None),
-        _ => {
-            let (uuid, name) = resolve_org(&client, &AuthHeader::Cookie(session_key)).await?;
-            (uuid, name)
-        }
+    let org_uuid = match cached_org_uuid {
+        Some(u) if !u.is_empty() => u,
+        _ => resolve_org_with_cookie(timeout_ms, session_key).await?.0,
     };
-    let payload = fetch_usage_payload_with_cookie(&client, session_key, &org_uuid, max_retries).await?;
+    let payload = fetch_json(
+        &AuthHeader::Cookie(session_key),
+        &org_usage_url(&org_uuid),
+        timeout_ms,
+        max_retries,
+    )
+    .await?;
     Ok(ClaudeUsage {
         primary: parse_window(payload.get("five_hour")),
         secondary: parse_window(payload.get("seven_day")),
@@ -438,13 +481,104 @@ pub async fn fetch_usage_with_cookie(
         // the OAuth endpoint, so model-scoped windows work on this path too.
         scoped: parse_scoped_windows(&payload),
         org_uuid,
-        account_label,
     })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::parse_scoped_windows;
+    use super::*;
+
+    fn write_login(dir: &Path, token: &str, org: Option<&str>, expires_at: i64) {
+        std::fs::create_dir_all(dir).unwrap();
+        let body = serde_json::json!({ "claudeAiOauth": {
+            "accessToken": token, "organizationUuid": org, "expiresAt": expires_at,
+            "accountUuid": format!("user-{token}"), "subscriptionType": "max" } });
+        std::fs::write(dir.join(".credentials.json"), body.to_string()).unwrap();
+    }
+
+    #[test]
+    fn only_an_answer_from_the_api_rejects_a_login() {
+        let refusal = serde_json::json!({ "type": "error", "error": { "type": "permission_error" } });
+        assert!(is_login_rejected(401, None));
+        assert!(is_login_rejected(403, Some(&serde_json::json!({ "error": "account_session_invalid" }))));
+        assert!(is_login_rejected(200, Some(&refusal)));
+        assert!(!is_login_rejected(200, Some(&serde_json::json!([{ "uuid": "org" }]))));
+        // A web page: Cloudflare, not claude.ai.
+        assert!(!is_login_rejected(403, None));
+        assert!(!is_login_rejected(500, None));
+    }
+
+    #[test]
+    fn login_follows_the_selected_account_only() {
+        let root = std::env::temp_dir().join(format!("claude-login-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let account = |id: &str| ClaudeAccount {
+            id: id.to_string(),
+            home: root.join(id),
+            email: Some(format!("{id}@example.com")),
+            organization_uuid: Some(format!("org-{id}")),
+        };
+        let token = |selected: Option<&ClaudeAccount>| {
+            resolve_login_in(&root, selected).map(|l| l.access_token)
+        };
+        write_login(&root.join(".claude"), "default", Some("org-a"), 100);
+        write_login(&root.join("b"), "managed-b", None, 100);
+
+        assert_eq!(token(None).as_deref(), Some("default"));
+        assert_eq!(token(Some(&account("b"))).as_deref(), Some("managed-b"));
+        // "a" has no managed token but is the account signed in to ~/.claude.
+        assert_eq!(token(Some(&account("a"))).as_deref(), Some("default"));
+        // "c" is signed in nowhere: never show another account's login for it.
+        assert_eq!(token(Some(&account("c"))), None);
+        // A leftover managed token loses to the fresher one.
+        write_login(&root.join("a"), "stale-a", Some("org-a"), 1);
+        assert_eq!(token(Some(&account("a"))).as_deref(), Some("default"));
+
+        let b = resolve_login_in(&root, Some(&account("b"))).unwrap();
+        assert_eq!(b.account_key(), "org-b/user-managed-b");
+        assert_eq!(b.label().as_deref(), Some("b@example.com · max"));
+        assert!(b.is_expired());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn team_members_are_different_accounts() {
+        let root = std::env::temp_dir().join(format!("claude-team-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join(".claude")).unwrap();
+        let login = serde_json::json!({ "claudeAiOauth": {
+            "accessToken": "ann", "organizationUuid": "org-t", "subscriptionType": "team" } });
+        std::fs::write(root.join(".claude/.credentials.json"), login.to_string()).unwrap();
+        let info = serde_json::json!({ "oauthAccount": { "emailAddress": "Ann@example.com" } });
+        std::fs::write(root.join(".claude.json"), info.to_string()).unwrap();
+        let selected = |email: &str| {
+            let account = ClaudeAccount {
+                id: email.into(),
+                home: root.join(email),
+                email: Some(email.into()),
+                organization_uuid: Some("org-t".into()),
+            };
+            resolve_login_in(&root, Some(&account))
+        };
+        let ann = selected("ann@example.com").unwrap();
+        assert_eq!(ann.account_key(), "org-t/ann@example.com");
+        assert!(selected("bob@example.com").is_none());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn reads_how_long_the_server_asks_to_wait() {
+        let mut headers = reqwest::header::HeaderMap::new();
+        assert_eq!(retry_after(&headers), Duration::ZERO);
+        headers.insert("retry-after", "3584".parse().unwrap());
+        assert_eq!(retry_after(&headers), Duration::from_secs(3584));
+    }
+
+    #[test]
+    fn a_limit_the_plan_does_not_have_stays_empty() {
+        let window = parse_window(Some(&serde_json::Value::Null));
+        assert_eq!(window.used_percent, None);
+    }
 
     #[test]
     fn parses_model_scoped_limits_only() {
@@ -462,8 +596,8 @@ mod tests {
         let scoped = parse_scoped_windows(&payload);
         assert_eq!(scoped.len(), 1);
         assert_eq!(scoped[0].label, "Fable");
-        assert_eq!(scoped[0].used_percent, Some(18.0));
-        assert!(scoped[0].reset_after_seconds.unwrap() > 0);
+        assert_eq!(scoped[0].window.used_percent, Some(18.0));
+        assert!(scoped[0].window.reset_after_seconds.unwrap() > 0);
     }
 
     #[test]

@@ -1,6 +1,6 @@
 {
   "name": "ai-usage-widget",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "private": true,
   "description": "Pixel-style floating widget for monitoring Claude and Codex usage on Windows desktop. Tauri 2 + Rust.",
   "license": "MIT",

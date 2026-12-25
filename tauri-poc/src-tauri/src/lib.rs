@@ -1,21 +1,32 @@
 mod claude;
+mod claude_cache;
 mod codex;
 mod gemini;
+mod orca;
+mod pc;
 mod secure;
-mod session;
-mod token_cost;
 mod widget_core;
 
+use chrono::{DateTime, Utc};
+use claude_cache::ClaudeCache;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-const LAST_GOOD_TTL: Duration = Duration::from_secs(5 * 60);
+/// How long an old reading may stand in when no newer one can be had. Longer than
+/// a rate limit lasts.
+const LAST_GOOD_TTL: Duration = Duration::from_secs(3 * 60 * 60);
+const WATCH_INTERVAL: Duration = Duration::from_secs(5);
+/// How often the PC's load is measured.
+const PC_INTERVAL: Duration = Duration::from_secs(5);
+/// Orca doesn't renew a reading younger than this, so there is no news sooner.
+const ORCA_INTERVAL: Duration = Duration::from_secs(5 * 60);
 use tauri::{
-    Emitter, Manager, PhysicalPosition, PhysicalSize, Url, WebviewUrl, WebviewWindowBuilder,
-    WindowEvent,
+    Manager, PhysicalPosition, PhysicalSize, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent,
 };
+use tauri::Emitter;
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_notification::NotificationExt;
 
@@ -26,34 +37,68 @@ const HEIGHT: u32 = 320;
 const DEFAULT_X: i32 = 40;
 const DEFAULT_Y: i32 = 40;
 
+pub(crate) fn home_dir() -> PathBuf {
+    std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")).unwrap_or_default().into()
+}
+
+/// One client for the whole process: building one loads the OS trust store, and
+/// sharing it keeps connections alive between refreshes.
+pub(crate) fn http_client() -> &'static reqwest::Client {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT.get_or_init(reqwest::Client::new)
+}
+
 // ---- State shapes (camelCase to match the renderer) ----
 
-#[derive(Serialize, Clone, Default, Debug)]
+#[derive(Serialize, Deserialize, Clone, Default, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct WindowSlice {
     pub used_percent: Option<f64>,
     pub reset_after_seconds: Option<i64>,
 }
 
-#[derive(Serialize, Clone)]
+impl WindowSlice {
+    /// This reading `elapsed` later. A window that was reset since then stays,
+    /// but its old percentage no longer applies.
+    pub(crate) fn aged(&self, elapsed: Duration) -> WindowSlice {
+        let Some(reset) = self.reset_after_seconds.filter(|reset| *reset > 0) else {
+            return self.clone();
+        };
+        let left = (reset - elapsed.as_secs() as i64).max(0);
+        WindowSlice {
+            used_percent: self.used_percent.filter(|_| left > 0),
+            reset_after_seconds: Some(left),
+        }
+    }
+}
+
+#[derive(Serialize, Clone, Default)]
 #[serde(rename_all = "camelCase")]
 struct ClaudeState {
     is_configured: bool,
     needs_login: bool,
+    /// The panel follows a Claude Code login, which Claude Code itself renews.
+    uses_cli_login: bool,
+    /// Signing in to claude.ai would bring this account's limits, too.
+    can_sign_in_here: bool,
     primary: WindowSlice,
     secondary: WindowSlice,
     error: Option<String>,
     is_cached: bool,
+    /// Age of a cached reading.
+    age_seconds: Option<u64>,
     account_label: Option<String>,
     scoped: Vec<claude::ScopedWindow>,
 }
 
-#[derive(Serialize, Clone)]
+#[derive(Serialize, Clone, Default)]
 #[serde(rename_all = "camelCase")]
 struct CodexState {
     is_configured: bool,
     needs_login: bool,
     is_cached: bool,
+    /// Age of a cached reading.
+    age_seconds: Option<u64>,
     account_email: Option<String>,
 }
 
@@ -65,11 +110,14 @@ struct WidgetState {
     secondary: WindowSlice,
     codex: CodexState,
     claude: ClaudeState,
-    session_label: String,
     display_mode: String,
     error: Option<String>,
     gemini: GeminiState,
-    token_cost: token_cost::TokenCostSnapshot,
+    /// Which accounts the numbers belong to — internal, for alert bookkeeping.
+    #[serde(skip)]
+    claude_key: String,
+    #[serde(skip)]
+    codex_key: String,
 }
 
 #[derive(Serialize, Clone, Default, Debug)]
@@ -91,6 +139,9 @@ struct PublicSettings {
     show_codex: bool,
     #[serde(default = "default_show_gemini")]
     show_gemini: bool,
+    /// Shown only if something measures the PC. See [`pc`].
+    #[serde(default = "default_show_pc")]
+    show_pc: bool,
     #[serde(default = "default_ui_scale")]
     ui_scale: f32,
     enable_usage_alerts: bool,
@@ -100,21 +151,24 @@ struct PublicSettings {
     always_on_top: bool,
     fetch_timeout_ms: u64,
     fetch_retries: u32,
-    session_scan_ttl_ms: u64,
     x: i32,
     y: i32,
     #[serde(default)]
     width: Option<u32>,
     #[serde(default)]
     height: Option<u32>,
+    /// The part of `height` that the PC strip takes up.
+    #[serde(default)]
+    pc_height: u32,
     #[serde(default)]
     cached_org_uuid: Option<String>,
     #[serde(default)]
     claude_session_key: Option<String>,
     #[serde(default)]
     claude_account_label: Option<String>,
-    /// Which Claude account feeds the panel: "auto" (Claude Code OAuth,
-    /// falling back to the claude.ai web login), "oauth", or "cookie".
+    /// Which Claude account feeds the panel: "auto" (the account selected in
+    /// Orca, else Claude Code's own login), "oauth" (always Claude Code's own
+    /// login), or "cookie" (the claude.ai web login).
     #[serde(default = "default_claude_source")]
     claude_source: String,
     #[serde(default)]
@@ -135,6 +189,10 @@ fn default_show_gemini() -> bool {
     false
 }
 
+fn default_show_pc() -> bool {
+    true
+}
+
 fn default_ui_scale() -> f32 {
     1.0
 }
@@ -146,6 +204,7 @@ impl Default for PublicSettings {
             show_claude: true,
             show_codex: true,
             show_gemini: false,
+            show_pc: true,
             ui_scale: 1.0,
             enable_usage_alerts: true,
             usage_alert_thresholds: vec![30, 60, 80, 90],
@@ -154,11 +213,11 @@ impl Default for PublicSettings {
             always_on_top: true,
             fetch_timeout_ms: 8_000,
             fetch_retries: 2,
-            session_scan_ttl_ms: 5 * 60 * 1000,
             x: DEFAULT_X,
             y: DEFAULT_Y,
             width: None,
             height: None,
+            pc_height: 0,
             cached_org_uuid: None,
             claude_session_key: None,
             claude_account_label: None,
@@ -172,39 +231,91 @@ impl Default for PublicSettings {
 struct AppState {
     settings: Mutex<PublicSettings>,
     settings_path: PathBuf,
+    /// Window moves only mark this; the watcher writes the file.
+    settings_dirty: AtomicBool,
     alert_state: Mutex<UsageAlertState>,
-    session_cache: Mutex<session::SessionCache>,
-    last_codex_good: Mutex<Option<CachedCodex>>,
-    last_claude_good: Mutex<Option<CachedClaude>>,
-    token_cost: Mutex<token_cost::TokenCostState>,
+    last_codex_good: Mutex<Option<Cached<codex::CodexUsage>>>,
+    claude_cache: Mutex<ClaudeCache>,
+    /// Last account selection successfully read from Orca.
+    orca: Mutex<orca::Selection>,
+    orca_answer: Mutex<Option<OrcaAnswer>>,
+    /// One refresh at a time, so a slow one can't overwrite a newer account's
+    /// numbers.
+    refresh_lock: tokio::sync::Mutex<()>,
 }
 
-#[derive(Clone)]
-struct CachedCodex {
-    fetched_at: Instant,
-    plan_type: String,
-    primary: WindowSlice,
-    secondary: WindowSlice,
-    account_email: Option<String>,
+impl AppState {
+    fn keep_claude_reading(
+        &self,
+        account: &str,
+        usage: claude::ClaudeUsage,
+        taken_at: DateTime<Utc>,
+    ) {
+        if let Ok(mut cache) = self.claude_cache.lock() {
+            cache.keep(account, usage, taken_at, Utc::now());
+        }
+    }
 }
 
-#[derive(Clone)]
-struct CachedClaude {
+/// What Orca last said about a Claude account.
+struct OrcaAnswer {
+    account: String,
+    at: Instant,
+    refused_until: Option<DateTime<Utc>>,
+}
+
+/// Last good reading, valid only for the account it was fetched for.
+struct Cached<T> {
+    account_key: String,
     fetched_at: Instant,
-    primary: WindowSlice,
-    secondary: WindowSlice,
-    org_uuid: String,
-    oauth_account_email: Option<String>,
-    account_label: Option<String>,
-    scoped: Vec<claude::ScopedWindow>,
+    usage: T,
+}
+
+fn store_cache<T>(slot: &Mutex<Option<Cached<T>>>, account_key: &str, usage: T) {
+    if let Ok(mut guard) = slot.lock() {
+        *guard = Some(Cached {
+            account_key: account_key.to_string(),
+            fetched_at: Instant::now(),
+            usage,
+        });
+    }
+}
+
+fn read_cache<T: Clone>(
+    slot: &Mutex<Option<Cached<T>>>,
+    account_key: &str,
+) -> Option<(T, Duration)> {
+    let guard = slot.lock().ok()?;
+    let cached = guard.as_ref()?;
+    let elapsed = cached.fetched_at.elapsed();
+    (cached.account_key == account_key && elapsed <= LAST_GOOD_TTL)
+        .then(|| (cached.usage.clone(), elapsed))
 }
 
 #[derive(Default)]
 struct UsageAlertState {
-    codex_primary: WindowAlertSlot,
-    codex_secondary: WindowAlertSlot,
-    claude_primary: WindowAlertSlot,
-    claude_secondary: WindowAlertSlot,
+    codex: AccountAlerts,
+    claude: AccountAlerts,
+}
+
+#[derive(Default)]
+struct AccountAlerts {
+    account_key: String,
+    primary: WindowAlertSlot,
+    secondary: WindowAlertSlot,
+}
+
+impl AccountAlerts {
+    /// Alerts already shown for one account say nothing about another.
+    fn for_account(&mut self, account_key: &str) -> &mut Self {
+        if self.account_key != account_key {
+            *self = AccountAlerts {
+                account_key: account_key.to_string(),
+                ..AccountAlerts::default()
+            };
+        }
+        self
+    }
 }
 
 #[derive(Default)]
@@ -213,13 +324,21 @@ struct WindowAlertSlot {
     notified: std::collections::BTreeSet<u32>,
 }
 
+fn panel_count(s: &PublicSettings) -> u32 {
+    (s.show_claude as u32) + (s.show_codex as u32) + (s.show_gemini as u32)
+}
+
 fn target_width(s: &PublicSettings) -> u32 {
-    let n = (s.show_claude as u32) + (s.show_codex as u32) + (s.show_gemini as u32);
-    match n {
+    let width = match panel_count(s) {
         3 => TRIPLE_PANEL_WIDTH,
         2 => DEFAULT_WIDTH,
         _ => SINGLE_PANEL_WIDTH,
-    }
+    };
+    scaled(width, s.ui_scale)
+}
+
+fn scaled(length: u32, scale: f32) -> u32 {
+    (length as f32 * scale).round() as u32
 }
 
 fn load_from_disk(path: &PathBuf) -> PublicSettings {
@@ -254,196 +373,301 @@ fn save_to_disk(path: &PathBuf, settings: &PublicSettings) {
     }
 }
 
-async fn build_widget_state(app: &tauri::AppHandle, settings: &PublicSettings) -> WidgetState {
-    if !settings.consent_accepted {
-        return WidgetState {
-            plan_type: "CODEX".into(),
-            primary: WindowSlice::default(),
-            secondary: WindowSlice::default(),
-            codex: CodexState {
-                is_configured: false,
-                needs_login: false,
-                is_cached: false,
-                account_email: None,
-            },
-            claude: ClaudeState {
-                is_configured: false,
-                needs_login: false,
-                primary: WindowSlice::default(),
-                secondary: WindowSlice::default(),
-                error: None,
-                is_cached: false,
-                account_label: None,
-                scoped: Vec::new(),
-            },
-            session_label: String::new(),
-            display_mode: settings.display_mode.clone(),
-            error: None,
-            gemini: GeminiState {
-                cloud_available: false,
-                ..GeminiState::default()
-            },
-            token_cost: token_cost::TokenCostSnapshot::default(),
+/// The accounts the panels should show right now.
+struct Accounts {
+    /// Whose Claude limits these are; empty while unknown.
+    claude_key: String,
+    claude_login: Option<claude::Login>,
+    /// Org the Claude panel must belong to, when known.
+    claude_org: Option<String>,
+    /// Org of the claude.ai web login.
+    web_org: Option<String>,
+    /// Name of the account when there is no login to take it from.
+    fallback_label: Option<String>,
+    uses_cli_login: bool,
+    /// Orca can be asked about the Claude account.
+    orca_is_open: bool,
+    /// Orca's id of the Claude account; none for Claude Code's own login.
+    orca_claude_id: Option<String>,
+    codex_home: PathBuf,
+}
+
+fn resolve_accounts(state: &AppState, settings: &PublicSettings) -> Accounts {
+    let selection = {
+        let read = orca::data_dir().map(|dir| orca::read_selection(&dir));
+        match state.orca.lock() {
+            Ok(mut last) => {
+                // Unreadable right now (Orca is writing): keep the last answer.
+                if let Some(Ok(current)) = read {
+                    *last = current;
+                }
+                last.clone()
+            }
+            Err(_) => orca::Selection::default(),
+        }
+    };
+    let codex_home = selection.codex_home.unwrap_or_else(codex::default_home);
+    let web_label = || {
+        has_web_login(settings).then(|| {
+            settings.claude_account_label.clone().unwrap_or_else(|| "claude.ai session".into())
+        })
+    };
+    if settings.claude_source == "cookie" {
+        return Accounts {
+            claude_key: settings.cached_org_uuid.clone().unwrap_or_default(),
+            claude_login: None,
+            claude_org: settings.cached_org_uuid.clone(),
+            web_org: settings.cached_org_uuid.clone(),
+            fallback_label: web_label(),
+            uses_cli_login: false,
+            orca_is_open: false,
+            orca_claude_id: None,
+            codex_home,
         };
     }
-    let codex_future = codex::fetch_usage(settings.fetch_timeout_ms, settings.fetch_retries);
-    let claude_future = fetch_claude_with_fallback(settings);
-    let gemini_future = gemini::fetch_quota(settings.fetch_timeout_ms, settings.fetch_retries);
-    let (codex_result, claude_result, gemini_result) =
-        tokio::join!(codex_future, claude_future, gemini_future);
-
-    let (plan_type, primary, secondary, codex, error) = match codex_result {
-        Ok(u) => {
-            store_codex_cache(app, &u);
-            let plan = u.plan_type.clone();
-            let p = u.primary.clone();
-            let s = u.secondary.clone();
-            (
-                plan,
-                p,
-                s,
-                CodexState {
-                    is_configured: true,
-                    needs_login: false,
-                    is_cached: false,
-                    account_email: u.account_email.clone(),
-                },
-                None,
-            )
+    let follows_orca = settings.claude_source == "auto";
+    let selected = selection.claude.filter(|_| follows_orca);
+    let login = claude::resolve_login(selected.as_ref());
+    let uses_cli_login = login.is_some() || selected.is_some();
+    let claude_key = match (&login, &selected) {
+        (Some(login), _) => login.account_key(),
+        (None, Some(account)) => {
+            claude::account_key(account.organization_uuid.as_deref(), account.email.as_deref())
         }
-        Err(codex::CodexError::NotConfigured) => (
-            "CODEX".into(),
-            WindowSlice::default(),
-            WindowSlice::default(),
-            CodexState {
-                is_configured: false,
-                needs_login: false,
-                is_cached: false,
-                account_email: None,
-            },
-            None,
-        ),
-        Err(codex::CodexError::SessionExpired) => (
-            "CODEX".into(),
-            WindowSlice::default(),
-            WindowSlice::default(),
-            CodexState {
-                is_configured: true,
-                needs_login: true,
-                is_cached: false,
-                account_email: None,
-            },
-            Some(codex::CodexError::SessionExpired.to_string()),
-        ),
-        Err(codex::CodexError::Other(msg)) => match read_codex_cache(app) {
-            Some(cached) => (
-                cached.plan_type,
-                cached.primary,
-                cached.secondary,
-                CodexState {
-                    is_configured: true,
-                    needs_login: false,
-                    is_cached: true,
-                    account_email: cached.account_email,
-                },
-                Some(msg),
-            ),
-            None => (
-                "CODEX".into(),
-                WindowSlice::default(),
-                WindowSlice::default(),
-                CodexState {
-                    is_configured: true,
-                    needs_login: false,
-                    is_cached: false,
-                    account_email: None,
-                },
-                Some(msg),
-            ),
-        },
+        (None, None) => settings.cached_org_uuid.clone().unwrap_or_default(),
     };
-
-    let claude = match claude_result {
-        Ok(u) => {
-            persist_org_uuid(app, &u.org_uuid);
-            store_claude_cache(app, &u);
-            ClaudeState {
-                is_configured: true,
-                needs_login: false,
-                primary: u.primary,
-                secondary: u.secondary,
-                error: None,
-                is_cached: false,
-                account_label: u.account_label,
-                scoped: u.scoped,
-            }
-        }
-        Err(claude::ClaudeError::NotConfigured) => ClaudeState {
-            is_configured: false,
-            needs_login: false,
-            primary: WindowSlice::default(),
-            secondary: WindowSlice::default(),
-            error: None,
-            is_cached: false,
-            account_label: None,
-            scoped: Vec::new(),
+    Accounts {
+        claude_key,
+        claude_org: login
+            .as_ref()
+            .and_then(|l| l.organization_uuid.clone())
+            .or_else(|| selected.as_ref().and_then(|a| a.organization_uuid.clone())),
+        web_org: settings.cached_org_uuid.clone(),
+        uses_cli_login,
+        orca_is_open: selection.orca_is_open && follows_orca && uses_cli_login,
+        orca_claude_id: selected.as_ref().map(|a| a.id.clone()),
+        fallback_label: match selected {
+            Some(account) => account.email,
+            None => web_label(),
         },
-        Err(claude::ClaudeError::SessionExpired) => ClaudeState {
-            is_configured: true,
-            needs_login: true,
-            primary: WindowSlice::default(),
-            secondary: WindowSlice::default(),
-            error: Some("Claude session expired. Please log in again.".into()),
-            is_cached: false,
-            account_label: None,
-            scoped: Vec::new(),
-        },
-        Err(claude::ClaudeError::Other(msg)) => match read_claude_cache(app) {
-            Some(cached) => ClaudeState {
-                is_configured: true,
-                needs_login: false,
-                primary: cached.primary,
-                secondary: cached.secondary,
-                error: Some(msg),
-                is_cached: true,
-                account_label: cached.account_label,
-                scoped: cached.scoped,
-            },
-            None => ClaudeState {
-                is_configured: true,
-                needs_login: false,
-                primary: WindowSlice::default(),
-                secondary: WindowSlice::default(),
-                error: Some(msg),
-                is_cached: false,
-                account_label: None,
-                scoped: Vec::new(),
-            },
-        },
-    };
-
-    WidgetState {
-        plan_type,
-        primary,
-        secondary,
-        codex,
-        claude,
-        session_label: load_session_label(app, settings),
-        display_mode: settings.display_mode.clone(),
-        error,
-        gemini: build_gemini_state(gemini_result),
-        token_cost: load_token_cost(app),
+        claude_login: login,
+        codex_home,
     }
 }
 
-fn load_token_cost(app: &tauri::AppHandle) -> token_cost::TokenCostSnapshot {
-    let Some(state) = app.try_state::<AppState>() else {
-        return token_cost::TokenCostSnapshot::default();
+fn has_web_login(settings: &PublicSettings) -> bool {
+    settings.claude_session_key.as_deref().is_some_and(|key| !key.is_empty())
+}
+
+impl Accounts {
+    fn claude_label(&self) -> Option<String> {
+        match &self.claude_login {
+            Some(login) => login.label(),
+            None => self.fallback_label.clone(),
+        }
+    }
+
+    fn codex_key(&self) -> String {
+        let id = codex::identity(&self.codex_home).map(|(id, _)| id);
+        id.filter(|id| !id.is_empty())
+            .unwrap_or_else(|| self.codex_home.display().to_string())
+    }
+
+    /// Changes when an account is switched or its token renewed. Deliberately
+    /// not file mtimes: Claude Code rewrites `.claude.json` every few seconds.
+    fn fingerprint(&self) -> impl PartialEq {
+        (
+            self.claude_key.clone(),
+            self.claude_login.as_ref().map(|l| l.access_token.clone()),
+            self.codex_home.clone(),
+            codex::identity(&self.codex_home),
+        )
+    }
+}
+
+/// `now`: the user asked for new readings, even if the last ones are fresh.
+async fn build_widget_state(
+    app: &tauri::AppHandle,
+    settings: &PublicSettings,
+    now: bool,
+) -> WidgetState {
+    let mut widget = WidgetState {
+        plan_type: "CODEX".into(),
+        primary: WindowSlice::default(),
+        secondary: WindowSlice::default(),
+        codex: CodexState::default(),
+        claude: ClaudeState::default(),
+        display_mode: settings.display_mode.clone(),
+        error: None,
+        gemini: GeminiState::default(),
+        claude_key: String::new(),
+        codex_key: String::new(),
     };
-    let Ok(mut guard) = state.token_cost.lock() else {
-        return token_cost::TokenCostSnapshot::default();
+    let state = app.state::<AppState>();
+    if !settings.consent_accepted {
+        return widget;
+    }
+    let accounts = resolve_accounts(&state, settings);
+    widget.claude_key = accounts.claude_key.clone();
+    widget.codex_key = accounts.codex_key();
+
+    // Hidden panels cost nothing.
+    let codex_future = async {
+        if settings.show_codex {
+            Some(fetch_codex_panel(&state, settings, &accounts).await)
+        } else {
+            None
+        }
     };
-    token_cost::refresh(&mut guard)
+    let claude_future = async {
+        if settings.show_claude {
+            fetch_claude_panel(app, &state, settings, &accounts, now).await
+        } else {
+            ClaudeState::default()
+        }
+    };
+    let gemini_future = async {
+        if settings.show_gemini {
+            build_gemini_state(
+                gemini::fetch_quota(settings.fetch_timeout_ms, settings.fetch_retries).await,
+            )
+        } else {
+            GeminiState::default()
+        }
+    };
+    let (codex, claude, gemini) = tokio::join!(codex_future, claude_future, gemini_future);
+
+    if let Some(codex) = codex {
+        widget.plan_type = codex.plan_type;
+        widget.primary = codex.primary;
+        widget.secondary = codex.secondary;
+        widget.codex = codex.state;
+        widget.error = codex.error;
+    }
+    widget.claude = claude;
+    widget.gemini = gemini;
+    widget
+}
+
+struct CodexPanel {
+    plan_type: String,
+    primary: WindowSlice,
+    secondary: WindowSlice,
+    state: CodexState,
+    error: Option<String>,
+}
+
+async fn fetch_codex_panel(
+    state: &AppState,
+    settings: &PublicSettings,
+    accounts: &Accounts,
+) -> CodexPanel {
+    let key = accounts.codex_key();
+    let result = codex::fetch_usage(
+        &accounts.codex_home,
+        settings.fetch_timeout_ms,
+        settings.fetch_retries,
+    )
+    .await;
+    let error = result.as_ref().err().map(|e| e.to_string());
+    let mut panel = CodexPanel {
+        plan_type: "CODEX".into(),
+        primary: WindowSlice::default(),
+        secondary: WindowSlice::default(),
+        state: CodexState {
+            is_configured: true,
+            ..CodexState::default()
+        },
+        error,
+    };
+    let usage = match result {
+        Ok(usage) => {
+            store_cache(&state.last_codex_good, &key, usage.clone());
+            Some(usage)
+        }
+        Err(codex::CodexError::NotConfigured) => {
+            panel.state.is_configured = false;
+            panel.error = None;
+            None
+        }
+        Err(codex::CodexError::SessionExpired) => {
+            panel.state.needs_login = true;
+            None
+        }
+        Err(codex::CodexError::Other(_)) => {
+            let last = read_cache(&state.last_codex_good, &key)
+                .map(|(usage, age)| {
+                    let primary = usage.primary.aged(age);
+                    let secondary = usage.secondary.aged(age);
+                    (codex::CodexUsage { primary, secondary, ..usage }, age)
+                })
+                .filter(|(usage, _)| {
+                    usage.primary.used_percent.or(usage.secondary.used_percent).is_some()
+                });
+            panel.state.is_cached = last.is_some();
+            panel.state.age_seconds = last.as_ref().map(|(_, age)| age.as_secs());
+            last.map(|(usage, _)| usage)
+        }
+    };
+    if let Some(usage) = usage {
+        panel.plan_type = usage.plan_type;
+        panel.primary = usage.primary;
+        panel.secondary = usage.secondary;
+        panel.state.account_email = usage.account_email;
+    }
+    panel
+}
+
+async fn fetch_claude_panel(
+    app: &tauri::AppHandle,
+    state: &AppState,
+    settings: &PublicSettings,
+    accounts: &Accounts,
+    now: bool,
+) -> ClaudeState {
+    let mut account = accounts.claude_key.clone();
+    let is_fresh = |account: &str| {
+        let cache = state.claude_cache.lock();
+        cache.is_ok_and(|cache| cache.is_fresh(account, Utc::now()))
+    };
+    let mut error = None;
+    if now || !is_fresh(&account) {
+        match read_claude(app, state, settings, accounts, now).await {
+            Ok(read) => account = read,
+            Err(e) => error = Some(e),
+        }
+    }
+
+    let mut panel = ClaudeState {
+        is_configured: true,
+        uses_cli_login: accounts.uses_cli_login,
+        can_sign_in_here: settings.claude_source == "cookie"
+            || accepts_web_login(settings, accounts, accounts.claude_org.as_deref()),
+        account_label: accounts.claude_label(),
+        error: error.as_ref().map(|e| e.to_string()),
+        ..ClaudeState::default()
+    };
+    match error {
+        Some(claude::ClaudeError::NotConfigured) => {
+            panel.is_configured = false;
+            return panel;
+        }
+        // Old numbers would hide that the user has to sign in again.
+        Some(claude::ClaudeError::SessionExpired) => {
+            panel.needs_login = true;
+            return panel;
+        }
+        _ => {}
+    }
+    let last = state.claude_cache.lock().ok().and_then(|cache| cache.reading(&account, Utc::now()));
+    if let Some((usage, age)) = last {
+        panel.is_cached = error.is_some();
+        panel.age_seconds = error.map(|_| age.as_secs());
+        panel.primary = usage.primary;
+        panel.secondary = usage.secondary;
+        panel.scoped = usage.scoped;
+    }
+    panel
 }
 
 fn build_gemini_state(
@@ -472,164 +696,68 @@ fn build_gemini_state(
     }
 }
 
+/// Whether Windows starts the widget at logon. That can be switched off, and on
+/// again, in the Task Manager, too. `None`: never registered.
+#[cfg(windows)]
+fn starts_at_logon(app: &tauri::AppHandle) -> Option<bool> {
+    let run = r"Software\Microsoft\Windows\CurrentVersion\Run";
+    let entries = windows_registry::CURRENT_USER.open(run).ok()?;
+    entries.get_string(&app.package_info().name).ok()?;
+    app.autolaunch().is_enabled().ok()
+}
+
+#[cfg(not(windows))]
+fn starts_at_logon(_app: &tauri::AppHandle) -> Option<bool> {
+    None
+}
+
 fn sync_autostart(app: &tauri::AppHandle, want_enabled: bool) {
+    // A dev build must not take over the logon entry.
+    if cfg!(debug_assertions) {
+        return;
+    }
     let manager = app.autolaunch();
-    let currently = manager.is_enabled().unwrap_or(false);
-    let _ = match (want_enabled, currently) {
-        (true, false) => manager.enable(),
-        (false, true) => manager.disable(),
-        _ => Ok(()),
-    };
-}
-
-fn store_codex_cache(app: &tauri::AppHandle, usage: &codex::CodexUsage) {
-    let Some(state) = app.try_state::<AppState>() else { return; };
-    if let Ok(mut guard) = state.last_codex_good.lock() {
-        *guard = Some(CachedCodex {
-            fetched_at: Instant::now(),
-            plan_type: usage.plan_type.clone(),
-            primary: usage.primary.clone(),
-            secondary: usage.secondary.clone(),
-            account_email: usage.account_email.clone(),
-        });
-    };
-}
-
-fn read_codex_cache(app: &tauri::AppHandle) -> Option<CachedCodex> {
-    let state = app.try_state::<AppState>()?;
-    let guard = state.last_codex_good.lock().ok()?;
-    let cached = guard.as_ref()?;
-    if cached.fetched_at.elapsed() <= LAST_GOOD_TTL {
-        Some(cached.clone())
-    } else {
-        None
+    if want_enabled {
+        // Always rewrite: the entry may still point at an older copy of the exe.
+        let _ = manager.enable();
+    } else if manager.is_enabled().unwrap_or(false) {
+        let _ = manager.disable();
     }
 }
 
-fn store_claude_cache(app: &tauri::AppHandle, usage: &claude::ClaudeUsage) {
-    let Some(state) = app.try_state::<AppState>() else { return; };
-    if let Ok(mut guard) = state.last_claude_good.lock() {
-        *guard = Some(CachedClaude {
-            fetched_at: Instant::now(),
-            primary: usage.primary.clone(),
-            secondary: usage.secondary.clone(),
-            org_uuid: usage.org_uuid.clone(),
-            oauth_account_email: usage
-                .org_uuid
-                .is_empty()
-                .then(claude::current_account_email)
-                .flatten(),
-            account_label: usage.account_label.clone(),
-            scoped: usage.scoped.clone(),
-        });
-    };
-}
-
-fn read_claude_cache(app: &tauri::AppHandle) -> Option<CachedClaude> {
-    let state = app.try_state::<AppState>()?;
-    let mut guard = state.last_claude_good.lock().ok()?;
-
-    let current_account_email = claude::current_account_email();
-    let account_changed = guard.as_ref().is_some_and(|cached| {
-        cached.org_uuid.is_empty()
-            && !oauth_cache_matches_account(
-                cached.oauth_account_email.as_deref(),
-                current_account_email.as_deref(),
-            )
-    });
-    if account_changed {
-        *guard = None;
-        return None;
-    }
-
-    let rolled_over = guard.as_ref().is_some_and(|cached| {
-        matches!(cached.primary.reset_after_seconds, Some(reset)
-            if reset >= 0 && cached.fetched_at.elapsed().as_secs() as i64 >= reset)
-    });
-    if rolled_over {
-        *guard = None;
-        return None;
-    }
-
-    let cached = guard.as_ref()?;
-    if cached.fetched_at.elapsed() <= LAST_GOOD_TTL {
-        Some(cached.clone())
-    } else {
-        None
-    }
-}
-
-fn oauth_cache_matches_account(cached_email: Option<&str>, current_email: Option<&str>) -> bool {
-    cached_email == current_email
-}
-
-#[cfg(test)]
-mod account_cache_tests {
-    use super::oauth_cache_matches_account;
-
-    #[test]
-    fn accepts_cache_for_same_oauth_account() {
-        assert!(oauth_cache_matches_account(
-            Some("current@example.com"),
-            Some("current@example.com")
-        ));
-    }
-
-    #[test]
-    fn rejects_cache_after_oauth_account_switch() {
-        assert!(!oauth_cache_matches_account(
-            Some("previous@example.com"),
-            Some("current@example.com")
-        ));
-    }
-
-    #[test]
-    fn rejects_identified_cache_when_profile_is_temporarily_missing() {
-        assert!(!oauth_cache_matches_account(
-            Some("previous@example.com"),
-            None
-        ));
-    }
-}
-
-fn load_session_label(app: &tauri::AppHandle, settings: &PublicSettings) -> String {
-    let Some(state) = app.try_state::<AppState>() else {
-        return "Recent session".into();
-    };
-    let Ok(mut cache) = state.session_cache.lock() else {
-        return "Recent session".into();
-    };
-    session::load_label(&mut *cache, settings.session_scan_ttl_ms)
-}
-
-async fn futures_join<A, B, T1, T2>(a: A, b: B) -> (T1, T2)
-where
-    A: std::future::Future<Output = T1>,
-    B: std::future::Future<Output = T2>,
-{
-    tokio::join!(a, b)
-}
-
+/// The highest threshold newly reached. Lower ones reached in the same step
+/// are marked as done rather than announced one by one.
 fn check_thresholds(
     slot: &mut WindowAlertSlot,
     used_percent: Option<f64>,
     thresholds: &[u32],
-) -> Vec<u32> {
-    let Some(value) = used_percent else { return Vec::new(); };
-    if let Some(prev) = slot.last_value {
-        if prev - value >= 10.0 {
-            slot.notified.clear();
-        }
+) -> Option<u32> {
+    let value = used_percent?;
+    if widget_core::did_usage_window_reset(slot.last_value, used_percent) {
+        slot.notified.clear();
     }
     slot.last_value = Some(value);
-    let mut crossed = Vec::new();
-    for &t in thresholds {
-        if value >= f64::from(t) && !slot.notified.contains(&t) {
-            slot.notified.insert(t);
-            crossed.push(t);
-        }
-    }
-    crossed
+    thresholds
+        .iter()
+        .copied()
+        .filter(|t| value >= f64::from(*t) && slot.notified.insert(*t))
+        .max()
+}
+
+/// Fetch and publish the limits of the current accounts.
+async fn refresh(app: &tauri::AppHandle, now: bool) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    let _one_at_a_time = state.refresh_lock.lock().await;
+    let settings = state.settings.lock().map_err(|e| e.to_string())?.clone();
+    let widget_state = build_widget_state(app, &settings, now).await;
+    emit_usage_update(app, &settings, widget_state);
+    Ok(())
+}
+
+/// Refresh without keeping the caller waiting.
+fn refresh_in_background(app: &tauri::AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move { refresh(&app, false).await });
 }
 
 fn emit_usage_update(app: &tauri::AppHandle, settings: &PublicSettings, state: WidgetState) {
@@ -645,30 +773,35 @@ fn dispatch_alerts(app: &tauri::AppHandle, settings: &PublicSettings, state: &Wi
     let mut alerts: Vec<(String, String)> = Vec::new();
     {
         let Ok(mut guard) = app_state.alert_state.lock() else { return; };
+        let guard = &mut *guard;
         let thresholds = &settings.usage_alert_thresholds;
-        for t in check_thresholds(&mut guard.codex_primary, state.primary.used_percent, thresholds) {
-            alerts.push((
-                format!("{} 5-HOUR usage at {t}%", state.plan_type),
-                format!("Codex usage hit {t}%"),
-            ));
-        }
-        for t in check_thresholds(&mut guard.codex_secondary, state.secondary.used_percent, thresholds) {
-            alerts.push((
-                format!("{} WEEKLY usage at {t}%", state.plan_type),
-                format!("Codex weekly usage hit {t}%"),
-            ));
-        }
-        for t in check_thresholds(&mut guard.claude_primary, state.claude.primary.used_percent, thresholds) {
-            alerts.push((
-                format!("CLAUDE 5-HOUR usage at {t}%"),
-                format!("Claude usage hit {t}%"),
-            ));
-        }
-        for t in check_thresholds(&mut guard.claude_secondary, state.claude.secondary.used_percent, thresholds) {
-            alerts.push((
-                format!("CLAUDE WEEKLY usage at {t}%"),
-                format!("Claude weekly usage hit {t}%"),
-            ));
+        let panels = [
+            ("Codex", &mut guard.codex, &state.codex_key, &state.primary, &state.secondary),
+            (
+                "Claude",
+                &mut guard.claude,
+                &state.claude_key,
+                &state.claude.primary,
+                &state.claude.secondary,
+            ),
+        ];
+        for (name, alerts_shown, account_key, primary, secondary) in panels {
+            // No reading, no news — and the account may be unknown just now.
+            if primary.used_percent.is_none() && secondary.used_percent.is_none() {
+                continue;
+            }
+            let shown = alerts_shown.for_account(account_key);
+            for (window, slot, usage) in [
+                ("5-hour", &mut shown.primary, primary),
+                ("weekly", &mut shown.secondary, secondary),
+            ] {
+                if let Some(t) = check_thresholds(slot, usage.used_percent, thresholds) {
+                    alerts.push((
+                        format!("{} {} usage at {t}%", name.to_uppercase(), window.to_uppercase()),
+                        format!("{name} {window} usage hit {t}%"),
+                    ));
+                }
+            }
         }
     }
     for (title, body) in alerts {
@@ -687,56 +820,178 @@ async fn fetch_claude_cookie(
         // No web login yet — surface the LOGIN button.
         return Err(claude::ClaudeError::SessionExpired);
     };
-    let mut result = claude::fetch_usage_with_cookie(
+    claude::fetch_usage_with_cookie(
         settings.fetch_timeout_ms,
         settings.fetch_retries,
         sk,
         settings.cached_org_uuid.clone(),
     )
-    .await;
-    if let Ok(u) = result.as_mut() {
-        if u.account_label.is_none() {
-            u.account_label = settings
-                .claude_account_label
-                .clone()
-                .or_else(|| Some("claude.ai session".into()));
+    .await
+}
+
+/// Whether the claude.ai web login may be shown in place of a failed Claude
+/// Code login. Different accounts have different limits, so only the same
+/// account qualifies — or any, when no Claude Code login exists at all.
+fn web_login_may_stand_in(
+    wanted_org: Option<&str>,
+    web_org: Option<&str>,
+    uses_cli_login: bool,
+) -> bool {
+    match wanted_org {
+        Some(wanted) => web_org == Some(wanted),
+        None => !uses_cli_login,
+    }
+}
+
+/// The same with the source chosen in the settings, for a web login of `web_org`.
+fn accepts_web_login(
+    settings: &PublicSettings,
+    accounts: &Accounts,
+    web_org: Option<&str>,
+) -> bool {
+    settings.claude_source == "auto"
+        && web_login_may_stand_in(accounts.claude_org.as_deref(), web_org, accounts.uses_cli_login)
+        // The web login doesn't tell which member of a team it is.
+        && accounts.claude_login.as_ref().is_none_or(|login| login.is_personal())
+}
+
+/// Take a new reading of the Claude account and keep it. Returns the account it
+/// belongs to.
+async fn read_claude(
+    app: &tauri::AppHandle,
+    state: &AppState,
+    settings: &PublicSettings,
+    accounts: &Accounts,
+    now: bool,
+) -> Result<String, claude::ClaudeError> {
+    if settings.claude_source == "cookie" {
+        return read_claude_web(app, state, settings, None, now).await;
+    }
+    let result = read_claude_cli(state, settings, accounts, now).await;
+    if result.is_ok()
+        || !has_web_login(settings)
+        || !accepts_web_login(settings, accounts, accounts.web_org.as_deref())
+    {
+        return result;
+    }
+    let stands_in_for = accounts.uses_cli_login.then(|| accounts.claude_key.clone());
+    let web = read_claude_web(app, state, settings, stands_in_for, now).await;
+    // With a CLI login, its error is the one the user can act on.
+    if web.is_err() && accounts.claude_login.is_some() {
+        return result;
+    }
+    web
+}
+
+async fn read_claude_cli(
+    state: &AppState,
+    settings: &PublicSettings,
+    accounts: &Accounts,
+    now: bool,
+) -> Result<String, claude::ClaudeError> {
+    let account = accounts.claude_key.clone();
+    // Orca reads the same limits. Two programs asking for them would use up the
+    // few calls an hour twice as fast.
+    if accounts.orca_is_open {
+        if let Some(answer) = ask_orca(state, accounts, now).await {
+            return answer.map(|()| account);
+        }
+    }
+    let login = accounts.claude_login.as_ref().ok_or(claude::ClaudeError::NotConfigured)?;
+    let read = claude::fetch_usage(login, settings.fetch_timeout_ms, settings.fetch_retries);
+    let endpoint = format!("cli:{account}");
+    let usage = unless_refused(state, &endpoint, &login.access_token, now, read).await?;
+    state.keep_claude_reading(&account, usage, Utc::now());
+    Ok(account)
+}
+
+/// Take over Orca's reading. `None`: it has no fresh one, but isn't refused
+/// either, so the widget has to ask Anthropic itself.
+async fn ask_orca(
+    state: &AppState,
+    accounts: &Accounts,
+    now: bool,
+) -> Option<Result<(), claude::ClaudeError>> {
+    let account = &accounts.claude_key;
+    let still_valid = |answer: &&OrcaAnswer| {
+        answer.account == *account
+            && answer.at.elapsed() < ORCA_INTERVAL
+            && answer.refused_until.is_none_or(|until| until > Utc::now())
+    };
+    let known = state.orca_answer.lock().ok()?.as_ref().filter(still_valid).map(|a| a.refused_until);
+    let refused_until = match known {
+        Some(refused_until) if !now => refused_until,
+        _ => {
+            let limits = orca::claude_limits(accounts.orca_claude_id.as_deref()).await;
+            let refused_until = limits.as_ref().and_then(|limits| limits.refused_until);
+            if let Some((usage, taken_at)) = limits.and_then(|limits| limits.reading) {
+                state.keep_claude_reading(account, usage, taken_at);
+            }
+            *state.orca_answer.lock().ok()? =
+                Some(OrcaAnswer { account: account.clone(), at: Instant::now(), refused_until });
+            refused_until
+        }
+    };
+    if state.claude_cache.lock().ok()?.is_fresh(account, Utc::now()) {
+        return Some(Ok(()));
+    }
+    let left = (refused_until? - Utc::now()).to_std().ok()?;
+    Some(Err(claude::ClaudeError::RateLimited(left)))
+}
+
+/// `stands_in_for`: the account to keep the reading for, if not the web login's
+/// own.
+async fn read_claude_web(
+    app: &tauri::AppHandle,
+    state: &AppState,
+    settings: &PublicSettings,
+    stands_in_for: Option<String>,
+    now: bool,
+) -> Result<String, claude::ClaudeError> {
+    let endpoint = format!("web:{}", settings.cached_org_uuid.as_deref().unwrap_or_default());
+    let login = settings.claude_session_key.as_deref().unwrap_or_default();
+    let usage =
+        unless_refused(state, &endpoint, login, now, fetch_claude_cookie(settings)).await?;
+    persist_org_uuid(app, login, &usage.org_uuid);
+    let account = stands_in_for.unwrap_or_else(|| usage.org_uuid.clone());
+    state.keep_claude_reading(&account, usage, Utc::now());
+    Ok(account)
+}
+
+/// Call an endpoint, or leave it alone if it refused lately or, unless the user
+/// asks for it `now`, didn't accept the login. See [`claude_cache`].
+async fn unless_refused(
+    state: &AppState,
+    endpoint: &str,
+    login: &str,
+    now: bool,
+    call: impl std::future::Future<Output = Result<claude::ClaudeUsage, claude::ClaudeError>>,
+) -> Result<claude::ClaudeUsage, claude::ClaudeError> {
+    if let Ok(cache) = state.claude_cache.lock() {
+        if !now && cache.is_login_rejected(login, Utc::now()) {
+            return Err(claude::ClaudeError::SessionExpired);
+        }
+        if let Some(left) = cache.pause(endpoint, Utc::now()) {
+            return Err(claude::ClaudeError::RateLimited(left));
+        }
+    }
+    let result = call.await;
+    if let Ok(mut cache) = state.claude_cache.lock() {
+        match &result {
+            Ok(_) => cache.answered(endpoint, Utc::now()),
+            Err(claude::ClaudeError::RateLimited(asked)) => {
+                let pause = cache.refused(endpoint, *asked, Utc::now());
+                return Err(claude::ClaudeError::RateLimited(pause));
+            }
+            Err(claude::ClaudeError::SessionExpired) => cache.reject_login(login, Utc::now()),
+            Err(_) => {}
         }
     }
     result
 }
 
-async fn fetch_claude_with_fallback(
-    settings: &PublicSettings,
-) -> Result<claude::ClaudeUsage, claude::ClaudeError> {
-    match settings.claude_source.as_str() {
-        // Pin to the claude.ai web login (e.g. a different account than the
-        // Claude Code CLI's) — never read the OAuth credentials.
-        "cookie" => fetch_claude_cookie(settings).await,
-        // Pin to the Claude Code login only.
-        "oauth" => claude::fetch_usage(settings.fetch_timeout_ms, settings.fetch_retries).await,
-        // auto: Claude Code OAuth first, web session as fallback.
-        _ => {
-            let bearer =
-                claude::fetch_usage(settings.fetch_timeout_ms, settings.fetch_retries).await;
-            if bearer.is_ok()
-                || settings
-                    .claude_session_key
-                    .as_deref()
-                    .map(|s| s.is_empty())
-                    .unwrap_or(true)
-            {
-                return bearer;
-            }
-            fetch_claude_cookie(settings).await
-        }
-    }
-}
-
-fn persist_org_uuid(app: &tauri::AppHandle, uuid: &str) {
-    // The OAuth path carries no org UUID; only the cookie path persists one.
-    if uuid.is_empty() {
-        return;
-    }
+/// Remember which org the web login belongs to.
+fn persist_org_uuid(app: &tauri::AppHandle, login: &str, uuid: &str) {
     let Some(state) = app.try_state::<AppState>() else { return; };
     let mut should_save = false;
     let snapshot = {
@@ -744,7 +999,10 @@ fn persist_org_uuid(app: &tauri::AppHandle, uuid: &str) {
             Ok(g) => g,
             Err(_) => return,
         };
-        if guard.cached_org_uuid.as_deref() != Some(uuid) {
+        // The user may have signed in to another account, or out, meanwhile.
+        if guard.claude_session_key.as_deref() == Some(login)
+            && guard.cached_org_uuid.as_deref() != Some(uuid)
+        {
             guard.cached_org_uuid = Some(uuid.to_string());
             should_save = true;
         }
@@ -759,31 +1017,12 @@ fn clamp_u64(v: u64, min: u64, max: u64) -> u64 {
     v.clamp(min, max)
 }
 
-/// mtimes of the CLI credential and account-profile files. Any change means a
-/// login switch or token refresh, so the widget should re-fetch immediately.
-fn auth_files_fingerprint() -> (u128, u128, u128) {
-    fn mtime_nanos(path: &std::path::Path) -> u128 {
-        std::fs::metadata(path)
-            .and_then(|m| m.modified())
-            .ok()
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|d| d.as_nanos())
-            .unwrap_or(0)
-    }
-    (
-        mtime_nanos(&claude::credentials_path()),
-        mtime_nanos(&claude::account_info_path()),
-        mtime_nanos(&codex::auth_path()),
-    )
-}
-
 use widget_core::{normalize_display_mode, sanitize_thresholds_with_default};
 
 fn sanitize(mut s: PublicSettings) -> PublicSettings {
     s.refresh_interval_ms = clamp_u64(s.refresh_interval_ms, 10_000, 10 * 60 * 1000);
     s.fetch_timeout_ms = clamp_u64(s.fetch_timeout_ms, 2_000, 60_000);
     s.fetch_retries = s.fetch_retries.min(5);
-    s.session_scan_ttl_ms = clamp_u64(s.session_scan_ttl_ms, 30_000, 60 * 60 * 1000);
     s.display_mode = normalize_display_mode(&s.display_mode);
     s.usage_alert_thresholds = sanitize_thresholds_with_default(s.usage_alert_thresholds);
     if !s.ui_scale.is_finite() {
@@ -812,6 +1051,7 @@ fn merge_partial(current: &PublicSettings, partial: &serde_json::Value) -> Publi
         if let Some(v) = o.get("showClaude").and_then(|x| x.as_bool()) { next.show_claude = v; }
         if let Some(v) = o.get("showCodex").and_then(|x| x.as_bool()) { next.show_codex = v; }
         if let Some(v) = o.get("showGemini").and_then(|x| x.as_bool()) { next.show_gemini = v; }
+        if let Some(v) = o.get("showPc").and_then(|x| x.as_bool()) { next.show_pc = v; }
         if let Some(v) = o.get("uiScale").and_then(|x| x.as_f64()) { next.ui_scale = v as f32; }
         if let Some(v) = o.get("enableUsageAlerts").and_then(|x| x.as_bool()) { next.enable_usage_alerts = v; }
         if let Some(v) = o.get("refreshIntervalMs").and_then(|x| x.as_u64()) { next.refresh_interval_ms = v; }
@@ -822,20 +1062,77 @@ fn merge_partial(current: &PublicSettings, partial: &serde_json::Value) -> Publi
             next.usage_alert_thresholds = arr.iter().filter_map(|n| n.as_u64().map(|x| x as u32)).collect();
         }
     }
-    sanitize(next)
+    let mut next = sanitize(next);
+    next.pc_height = scaled(next.pc_height, next.ui_scale / current.ui_scale);
+    next
 }
 
 // ---- Commands ----
 
 #[tauri::command]
 async fn get_initial_state(app: tauri::AppHandle, state: tauri::State<'_, AppState>) -> Result<WidgetState, String> {
+    let _one_at_a_time = state.refresh_lock.lock().await;
     let s = state.settings.lock().map_err(|e| e.to_string())?.clone();
-    Ok(build_widget_state(&app, &s).await)
+    Ok(build_widget_state(&app, &s, false).await)
+}
+
+/// `None`: there is no PC strip.
+fn read_pc(app: &tauri::AppHandle) -> Option<pc::Pc> {
+    let may_read = app.state::<AppState>().settings.lock().is_ok_and(|s| s.consent_accepted);
+    may_read.then(pc::read).flatten()
+}
+
+#[tauri::command]
+async fn get_pc(app: tauri::AppHandle) -> Option<pc::Pc> {
+    read_pc(&app)
+}
+
+/// The PC strip got another height, or 0 as it is hidden now. Give it room, or take
+/// the room back.
+#[tauri::command]
+async fn set_pc_height(app: tauri::AppHandle, height: u32) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    let before = {
+        let mut settings = state.settings.lock().map_err(|e| e.to_string())?;
+        std::mem::replace(&mut settings.pc_height, height)
+    };
+    let Some(win) = app.get_webview_window("main").filter(|_| height != before) else {
+        return Ok(());
+    };
+    state.settings_dirty.store(true, Ordering::Relaxed);
+    let size = win.inner_size().map_err(|e| e.to_string())?;
+    let height = (size.height + height).saturating_sub(before);
+    win.set_size(PhysicalSize { width: size.width, height }).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 async fn get_settings(state: tauri::State<'_, AppState>) -> Result<PublicSettings, String> {
-    state.settings.lock().map(|s| s.clone()).map_err(|e| e.to_string())
+    state.settings.lock().map(|s| for_renderer(&s)).map_err(|e| e.to_string())
+}
+
+/// The renderer never needs the session key.
+fn for_renderer(settings: &PublicSettings) -> PublicSettings {
+    PublicSettings {
+        claude_session_key: None,
+        ..settings.clone()
+    }
+}
+
+/// Fit the window to the number of visible panels and the text size. Otherwise it
+/// keeps the size it was given by hand.
+fn resize_to_panels(app: &tauri::AppHandle, previous: &PublicSettings, next: &PublicSettings) {
+    let Some(win) = app.get_webview_window("main") else { return };
+    let Ok(before) = win.inner_size() else { return };
+    let scale = next.ui_scale / previous.ui_scale;
+    let width = if panel_count(previous) == panel_count(next) {
+        scaled(before.width, scale)
+    } else {
+        target_width(next)
+    };
+    let size = PhysicalSize { width, height: scaled(before.height, scale) };
+    if size != before {
+        let _ = win.set_size(size);
+    }
 }
 
 #[tauri::command]
@@ -844,24 +1141,19 @@ async fn update_settings(
     state: tauri::State<'_, AppState>,
     partial: serde_json::Value,
 ) -> Result<PublicSettings, String> {
-    let next = {
+    let (previous, next) = {
         let mut guard = state.settings.lock().map_err(|e| e.to_string())?;
         let next = merge_partial(&guard, &partial);
-        *guard = next.clone();
-        next
+        (std::mem::replace(&mut *guard, next.clone()), next)
     };
     save_to_disk(&state.settings_path, &next);
-    sync_autostart(&app, next.open_on_startup);
-    if let Some(win) = app.get_webview_window("main") {
-        let _ = win.set_always_on_top(next.always_on_top);
-        let target = target_width(&next);
-        if let Ok(size) = win.inner_size() {
-            if size.width != target {
-                let _ = win.set_size(PhysicalSize { width: target, height: size.height });
-            }
-        }
+    if previous.open_on_startup != next.open_on_startup {
+        sync_autostart(&app, next.open_on_startup);
     }
-    Ok(next)
+    resize_to_panels(&app, &previous, &next);
+    // Show the effect now instead of at the next interval.
+    refresh_in_background(&app);
+    Ok(for_renderer(&next))
 }
 
 #[tauri::command]
@@ -879,10 +1171,8 @@ async fn set_display_mode(
 }
 
 #[tauri::command]
-async fn refresh_now(app: tauri::AppHandle, state: tauri::State<'_, AppState>) -> Result<bool, String> {
-    let settings = state.settings.lock().map_err(|e| e.to_string())?.clone();
-    let widget_state = build_widget_state(&app, &settings).await;
-    emit_usage_update(&app, &settings, widget_state);
+async fn refresh_now(app: tauri::AppHandle, force: bool) -> Result<bool, String> {
+    refresh(&app, force).await?;
     Ok(true)
 }
 
@@ -893,28 +1183,21 @@ async fn accept_consent(
     show_claude: bool,
     show_codex: bool,
 ) -> Result<PublicSettings, String> {
-    let snapshot = {
+    let (previous, snapshot) = {
         let mut guard = state.settings.lock().map_err(|e| e.to_string())?;
+        let previous = guard.clone();
         guard.consent_accepted = true;
         guard.show_claude = show_claude;
         guard.show_codex = show_codex;
         if !guard.show_claude && !guard.show_codex {
             guard.show_claude = true;
         }
-        guard.clone()
+        (previous, guard.clone())
     };
     save_to_disk(&state.settings_path, &snapshot);
-    if let Some(win) = app.get_webview_window("main") {
-        let target = target_width(&snapshot);
-        if let Ok(size) = win.inner_size() {
-            if size.width != target {
-                let _ = win.set_size(PhysicalSize { width: target, height: size.height });
-            }
-        }
-    }
-    let widget_state = build_widget_state(&app, &snapshot).await;
-    emit_usage_update(&app, &snapshot, widget_state);
-    Ok(snapshot)
+    resize_to_panels(&app, &previous, &snapshot);
+    refresh(&app, false).await?;
+    Ok(for_renderer(&snapshot))
 }
 
 #[tauri::command]
@@ -929,6 +1212,9 @@ async fn claude_login(app: tauri::AppHandle) -> Result<(), String> {
     WebviewWindowBuilder::new(&app, "claude_login", WebviewUrl::External(url))
         .title("Claude Login")
         .inner_size(900.0, 720.0)
+        // Start signed out: a leftover claude.ai session would be picked up at
+        // once, with no chance to choose another account.
+        .incognito(true)
         .build()
         .map_err(|e| e.to_string())?;
 
@@ -944,11 +1230,8 @@ async fn poll_claude_session_cookie(app: tauri::AppHandle) {
         Ok(u) => u,
         Err(_) => return,
     };
-    let deadline = std::time::Instant::now() + Duration::from_secs(180);
+    // Until the window is closed: waiting for a mailed code can take a while.
     loop {
-        if std::time::Instant::now() >= deadline {
-            break;
-        }
         tokio::time::sleep(Duration::from_secs(1)).await;
         let Some(window) = app.get_webview_window("claude_login") else {
             break;
@@ -978,23 +1261,17 @@ async fn poll_claude_session_cookie(app: tauri::AppHandle) {
                     Err(_) => return,
                 };
                 guard.claude_session_key = Some(session_key);
-                if let Some((uuid, name)) = resolved_org {
-                    guard.cached_org_uuid = Some(uuid);
-                    guard.claude_account_label = name;
-                }
+                // Unresolved: clear, so the previous account's org isn't reused.
+                let (uuid, name) = resolved_org.unzip();
+                guard.cached_org_uuid = uuid;
+                guard.claude_account_label = name.flatten();
                 guard.clone()
             };
             save_to_disk(&state.settings_path, &snapshot);
         };
 
         let _ = window.close();
-        if let Some(state) = app.try_state::<AppState>() {
-            let settings = state.settings.lock().ok().map(|g| g.clone());
-            if let Some(s) = settings {
-                let widget_state = build_widget_state(&app, &s).await;
-                emit_usage_update(&app, &s, widget_state);
-            }
-        }
+        let _ = refresh(&app, false).await;
         break;
     }
 }
@@ -1004,30 +1281,67 @@ async fn claude_logout(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
 ) -> Result<bool, String> {
+    let mut org = None;
     let snapshot = {
         let mut guard = state.settings.lock().map_err(|e| e.to_string())?;
         guard.claude_session_key = None;
-        guard.cached_org_uuid = None;
+        std::mem::swap(&mut org, &mut guard.cached_org_uuid);
         guard.claude_account_label = None;
         guard.clone()
     };
     save_to_disk(&state.settings_path, &snapshot);
-    if let Ok(mut guard) = state.last_claude_good.lock() {
-        *guard = None;
+    if let (Ok(mut cache), Some(org)) = (state.claude_cache.lock(), org) {
+        cache.forget(&org, Utc::now());
     }
-    let widget_state = build_widget_state(&app, &snapshot).await;
-    emit_usage_update(&app, &snapshot, widget_state);
+    refresh(&app, false).await?;
     Ok(true)
 }
 
 #[tauri::command]
 async fn hide_widget(app: tauri::AppHandle) {
+    flush_settings(&app.state::<AppState>());
     app.exit(0);
+}
+
+fn flush_settings(state: &AppState) {
+    if state.settings_dirty.swap(false, Ordering::Relaxed) {
+        if let Ok(settings) = state.settings.lock() {
+            save_to_disk(&state.settings_path, &settings);
+        }
+    }
+}
+
+/// The saved position, or the default when it is on no connected monitor (the
+/// widget has no taskbar entry to bring it back with).
+fn visible_position(win: &tauri::WebviewWindow, x: i32, y: i32) -> PhysicalPosition<i32> {
+    let monitors = win.available_monitors().unwrap_or_default();
+    let on_screen = monitors.iter().any(|m| {
+        let (pos, size) = (m.position(), m.size());
+        // Enough of the title area must be reachable to drag the widget.
+        x + 100 > pos.x
+            && x + 100 < pos.x + size.width as i32
+            && y + 40 > pos.y
+            && y + 40 < pos.y + size.height as i32
+    });
+    if on_screen || monitors.is_empty() {
+        PhysicalPosition { x, y }
+    } else {
+        PhysicalPosition { x: DEFAULT_X, y: DEFAULT_Y }
+    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // Must be the first plugin. A second copy (e.g. shortcut + autostart)
+        // just surfaces the running one.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(win) = app.get_webview_window("main") {
+                let _ = win.unminimize();
+                let _ = win.show();
+                let _ = win.set_focus();
+            }
+        }))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_autostart::init(
@@ -1040,10 +1354,14 @@ pub fn run() {
                 .app_config_dir()
                 .expect("app_config_dir")
                 .join("settings.json");
-            let loaded = load_from_disk(&settings_path);
+            let mut loaded = load_from_disk(&settings_path);
+            if let Some(starts) = starts_at_logon(app.handle()) {
+                loaded.open_on_startup = starts;
+            }
+            let claude_cache = ClaudeCache::load(settings_path.with_file_name("claude-usage.json"));
 
             if let Some(win) = app.get_webview_window("main") {
-                let _ = win.set_position(PhysicalPosition { x: loaded.x, y: loaded.y });
+                let _ = win.set_position(visible_position(&win, loaded.x, loaded.y));
                 let width = loaded.width.unwrap_or_else(|| target_width(&loaded));
                 let height = loaded.height.unwrap_or(HEIGHT);
                 let _ = win.set_size(PhysicalSize { width, height });
@@ -1055,70 +1373,64 @@ pub fn run() {
             app.manage(AppState {
                 settings: Mutex::new(loaded),
                 settings_path,
+                settings_dirty: AtomicBool::new(false),
                 alert_state: Mutex::new(UsageAlertState::default()),
-                session_cache: Mutex::new(session::SessionCache::default()),
                 last_codex_good: Mutex::new(None),
-                last_claude_good: Mutex::new(None),
-                token_cost: Mutex::new(token_cost::TokenCostState::default()),
+                claude_cache: Mutex::new(claude_cache),
+                orca: Mutex::new(orca::Selection::default()),
+                orca_answer: Mutex::new(None),
+                refresh_lock: tokio::sync::Mutex::new(()),
             });
 
             let app_handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 loop {
-                    let snapshot = app_handle
-                        .try_state::<AppState>()
-                        .and_then(|s| s.settings.lock().ok().map(|g| g.clone()));
-                    let interval_ms = snapshot
-                        .as_ref()
+                    let interval_ms = app_handle
+                        .state::<AppState>()
+                        .settings
+                        .lock()
                         .map(|s| s.refresh_interval_ms)
                         .unwrap_or(60_000);
                     tokio::time::sleep(Duration::from_millis(interval_ms)).await;
-                    let settings = match app_handle
-                        .try_state::<AppState>()
-                        .and_then(|s| s.settings.lock().ok().map(|g| g.clone()))
-                    {
-                        Some(s) => s,
-                        None => continue,
-                    };
-                    let state = build_widget_state(&app_handle, &settings).await;
-                    emit_usage_update(&app_handle, &settings, state);
+                    let _ = refresh(&app_handle, false).await;
                 }
             });
 
-            // Follow account switches: when `claude login` / `codex` rewrite
-            // their credential files, drop last-good caches and alert state
-            // (they belong to the previous account) and refresh right away
-            // instead of waiting out the regular interval.
+            let pc_handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                let mut last = None;
+                loop {
+                    tokio::time::sleep(PC_INTERVAL).await;
+                    let pc = read_pc(&pc_handle);
+                    if pc != last {
+                        let _ = pc_handle.emit("pc", &pc);
+                        last = pc;
+                    }
+                }
+            });
+
+            // Follow account switches in Orca, `claude` and `codex` right away
+            // instead of at the next interval.
             let watcher_handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
-                let mut last = auth_files_fingerprint();
+                let state = watcher_handle.state::<AppState>();
+                let fingerprint = || {
+                    let settings = state.settings.lock().ok()?.clone();
+                    settings
+                        .consent_accepted
+                        .then(|| resolve_accounts(&state, &settings).fingerprint())
+                };
+                let mut last = fingerprint();
                 loop {
-                    tokio::time::sleep(Duration::from_secs(5)).await;
-                    let current = auth_files_fingerprint();
-                    if current == last {
+                    tokio::time::sleep(WATCH_INTERVAL).await;
+                    flush_settings(&state);
+                    if fingerprint() == last {
                         continue;
                     }
-                    last = current;
                     // Let the CLI finish writing before reading credentials.
                     tokio::time::sleep(Duration::from_millis(500)).await;
-                    let Some(state) = watcher_handle.try_state::<AppState>() else {
-                        continue;
-                    };
-                    if let Ok(mut guard) = state.last_claude_good.lock() {
-                        *guard = None;
-                    }
-                    if let Ok(mut guard) = state.last_codex_good.lock() {
-                        *guard = None;
-                    }
-                    if let Ok(mut guard) = state.alert_state.lock() {
-                        *guard = UsageAlertState::default();
-                    }
-                    let settings = match state.settings.lock().ok().map(|g| g.clone()) {
-                        Some(s) => s,
-                        None => continue,
-                    };
-                    let widget_state = build_widget_state(&watcher_handle, &settings).await;
-                    emit_usage_update(&watcher_handle, &settings, widget_state);
+                    last = fingerprint();
+                    let _ = refresh(&watcher_handle, false).await;
                 }
             });
 
@@ -1126,39 +1438,26 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if window.label() != "main" { return; }
+            let Some(state) = window.app_handle().try_state::<AppState>() else { return };
+            let Ok(mut settings) = state.settings.lock() else { return };
             match event {
-                WindowEvent::Moved(pos) => {
-                    if let Some(state) = window.app_handle().try_state::<AppState>() {
-                        let mut snapshot = None;
-                        if let Ok(mut guard) = state.settings.lock() {
-                            guard.x = pos.x;
-                            guard.y = pos.y;
-                            snapshot = Some(guard.clone());
-                        }
-                        if let Some(s) = snapshot {
-                            save_to_disk(&state.settings_path, &s);
-                        }
-                    }
+                // Windows parks minimized windows at -32000.
+                WindowEvent::Moved(pos) if pos.x > -32000 => {
+                    settings.x = pos.x;
+                    settings.y = pos.y;
                 }
-                WindowEvent::Resized(size) => {
-                    if size.width == 0 || size.height == 0 { return; }
-                    if let Some(state) = window.app_handle().try_state::<AppState>() {
-                        let mut snapshot = None;
-                        if let Ok(mut guard) = state.settings.lock() {
-                            guard.width = Some(size.width);
-                            guard.height = Some(size.height);
-                            snapshot = Some(guard.clone());
-                        }
-                        if let Some(s) = snapshot {
-                            save_to_disk(&state.settings_path, &s);
-                        }
-                    }
+                WindowEvent::Resized(size) if size.width > 0 && size.height > 0 => {
+                    settings.width = Some(size.width);
+                    settings.height = Some(size.height);
                 }
-                _ => {}
+                _ => return,
             }
+            state.settings_dirty.store(true, Ordering::Relaxed);
         })
         .invoke_handler(tauri::generate_handler![
             get_initial_state,
+            get_pc,
+            set_pc_height,
             get_settings,
             update_settings,
             set_display_mode,
@@ -1170,4 +1469,64 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn alerts_announce_the_highest_new_threshold_once() {
+        let mut slot = WindowAlertSlot::default();
+        let limits = [30, 60, 90];
+        assert_eq!(check_thresholds(&mut slot, Some(97.0), &limits), Some(90));
+        assert_eq!(check_thresholds(&mut slot, Some(98.0), &limits), None);
+        assert_eq!(check_thresholds(&mut slot, None, &limits), None);
+        // Window reset: thresholds count again.
+        assert_eq!(check_thresholds(&mut slot, Some(2.0), &limits), None);
+        assert_eq!(check_thresholds(&mut slot, Some(31.0), &limits), Some(30));
+    }
+
+    #[test]
+    fn alerts_start_over_for_another_account() {
+        let mut alerts = AccountAlerts::default();
+        let slot = &mut alerts.for_account("a").primary;
+        assert_eq!(check_thresholds(slot, Some(40.0), &[30]), Some(30));
+        let slot = &mut alerts.for_account("a").primary;
+        assert_eq!(check_thresholds(slot, Some(41.0), &[30]), None);
+        let slot = &mut alerts.for_account("b").primary;
+        assert_eq!(check_thresholds(slot, Some(41.0), &[30]), Some(30));
+    }
+
+    #[test]
+    fn cache_is_only_served_to_the_account_it_was_read_for() {
+        let slot = Mutex::new(None);
+        store_cache(&slot, "a", 1);
+        assert_eq!(read_cache(&slot, "a").map(|(v, _)| v), Some(1));
+        assert!(read_cache(&slot, "b").is_none());
+    }
+
+    #[test]
+    fn cached_windows_age_and_expire() {
+        let later = |used_percent, reset_after_seconds, seconds| {
+            let window = WindowSlice { used_percent, reset_after_seconds };
+            let aged = window.aged(Duration::from_secs(seconds));
+            (aged.used_percent, aged.reset_after_seconds)
+        };
+        assert_eq!(later(Some(97.0), Some(600), 100), (Some(97.0), Some(500)));
+        assert_eq!(later(Some(97.0), Some(600), 600), (None, Some(0)));
+        // A limit the plan doesn't have stays absent.
+        assert_eq!(later(None, None, 600), (None, None));
+        assert_eq!(later(Some(3.0), None, 600), (Some(3.0), None));
+    }
+
+    #[test]
+    fn web_login_stands_in_only_for_the_same_account() {
+        assert!(web_login_may_stand_in(Some("a"), Some("a"), true));
+        assert!(!web_login_may_stand_in(Some("a"), Some("b"), true));
+        assert!(!web_login_may_stand_in(Some("a"), None, false));
+        // No CLI login at all: the web login is the only account there is.
+        assert!(web_login_may_stand_in(None, Some("b"), false));
+        assert!(!web_login_may_stand_in(None, Some("b"), true));
+    }
 }

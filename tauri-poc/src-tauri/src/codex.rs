@@ -1,6 +1,6 @@
 use serde::Deserialize;
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::WindowSlice;
@@ -28,7 +28,7 @@ impl fmt::Display for CodexError {
 }
 
 const CHATGPT_USAGE_URL: &str = "https://chatgpt.com/backend-api/wham/usage";
-const USER_AGENT: &str = "AIUsageWidget/0.1.1 (Tauri)";
+const USER_AGENT: &str = concat!("AIUsageWidget/", env!("CARGO_PKG_VERSION"), " (Tauri)");
 const CODEX_OAUTH_TOKEN_URL: &str = "https://auth.openai.com/oauth/token";
 const CODEX_OAUTH_CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
 
@@ -55,32 +55,34 @@ struct AuthFile {
     openai_api_key: Option<String>,
 }
 
-fn codex_home() -> PathBuf {
+pub fn default_home() -> PathBuf {
     if let Ok(custom) = std::env::var("CODEX_HOME") {
         let trimmed = custom.trim();
         if !trimmed.is_empty() {
             return PathBuf::from(trimmed);
         }
     }
-    let profile = std::env::var("USERPROFILE")
-        .or_else(|_| std::env::var("HOME"))
-        .unwrap_or_default();
-    PathBuf::from(profile).join(".codex")
+    crate::home_dir().join(".codex")
 }
 
-/// Rewritten by `codex` login/refresh — watched by lib.rs to follow account switches.
-pub fn auth_path() -> PathBuf {
-    codex_home().join("auth.json")
-}
-
-fn load_auth() -> Result<AuthFile, CodexError> {
-    let path = auth_path();
+fn load_auth(home: &Path) -> Result<AuthFile, CodexError> {
+    let path = home.join("auth.json");
     if !path.exists() {
         return Err(CodexError::NotConfigured);
     }
     let raw = std::fs::read_to_string(&path).map_err(|e| CodexError::Other(e.to_string()))?;
     serde_json::from_str(&raw)
         .map_err(|e| CodexError::Other(format!("auth.json parse error: {e}")))
+}
+
+/// (account id, access token) signed in at `home`; the id survives token
+/// refreshes and changes on an account switch.
+pub fn identity(home: &Path) -> Option<(String, String)> {
+    let tokens = load_auth(home).ok()?.tokens?;
+    Some((
+        tokens.account_id.unwrap_or_default(),
+        tokens.access_token.unwrap_or_default(),
+    ))
 }
 
 /// Extract the signed-in account email from the OpenAI id_token JWT payload.
@@ -99,21 +101,37 @@ pub fn email_from_id_token(id_token: &str) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
-fn parse_window(v: Option<&serde_json::Value>) -> WindowSlice {
-    let Some(obj) = v else {
-        return WindowSlice {
-            used_percent: Some(0.0),
-            reset_after_seconds: None,
-        };
-    };
+fn parse_window(v: &serde_json::Value) -> WindowSlice {
     WindowSlice {
-        used_percent: Some(obj.get("used_percent").and_then(|x| x.as_f64()).unwrap_or(0.0)),
-        reset_after_seconds: obj.get("reset_after_seconds").and_then(|x| x.as_i64()),
+        used_percent: v.get("used_percent").and_then(|x| x.as_f64()),
+        reset_after_seconds: v.get("reset_after_seconds").and_then(|x| x.as_i64()),
     }
 }
 
-pub async fn fetch_usage(timeout_ms: u64, max_retries: u32) -> Result<CodexUsage, CodexError> {
-    let auth = load_auth()?;
+/// (5-hour, weekly). Plans without a 5-hour limit report the weekly window as
+/// `primary_window`, so the length decides which one it is, not the position.
+fn parse_windows(rate_limit: Option<&serde_json::Value>) -> (WindowSlice, WindowSlice) {
+    let mut session = WindowSlice::default();
+    let mut weekly = WindowSlice::default();
+    for (key, is_weekly_by_position) in [("primary_window", false), ("secondary_window", true)] {
+        let Some(window) = rate_limit.and_then(|r| r.get(key)).filter(|w| w.is_object()) else {
+            continue;
+        };
+        let is_weekly = window
+            .get("limit_window_seconds")
+            .and_then(|x| x.as_i64())
+            .map_or(is_weekly_by_position, |seconds| seconds > 24 * 3600);
+        *(if is_weekly { &mut weekly } else { &mut session }) = parse_window(window);
+    }
+    (session, weekly)
+}
+
+pub async fn fetch_usage(
+    home: &Path,
+    timeout_ms: u64,
+    max_retries: u32,
+) -> Result<CodexUsage, CodexError> {
+    let auth = load_auth(home)?;
     let tokens = auth.tokens.unwrap_or(AuthTokens {
         access_token: None,
         account_id: None,
@@ -128,22 +146,22 @@ pub async fn fetch_usage(timeout_ms: u64, max_retries: u32) -> Result<CodexUsage
     let account_id = tokens.account_id.unwrap_or_default();
     let refresh_token = tokens.refresh_token.unwrap_or_default();
 
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_millis(timeout_ms.max(2000)))
-        .build()
-        .map_err(|e| CodexError::Other(e.to_string()))?;
-
-    let body =
-        send_with_retries(&client, &access_token, &account_id, &refresh_token, max_retries).await?;
+    let body = send_with_retries(
+        home,
+        &access_token,
+        &account_id,
+        &refresh_token,
+        Duration::from_millis(timeout_ms.max(2000)),
+        max_retries,
+    )
+    .await?;
 
     let plan_type = body
         .get("plan_type")
         .and_then(|x| x.as_str())
         .unwrap_or("unknown")
         .to_uppercase();
-    let rate_limit = body.get("rate_limit");
-    let primary = parse_window(rate_limit.and_then(|r| r.get("primary_window")));
-    let secondary = parse_window(rate_limit.and_then(|r| r.get("secondary_window")));
+    let (primary, secondary) = parse_windows(body.get("rate_limit"));
 
     Ok(CodexUsage {
         plan_type,
@@ -153,9 +171,143 @@ pub async fn fetch_usage(timeout_ms: u64, max_retries: u32) -> Result<CodexUsage
     })
 }
 
+async fn send_with_retries(
+    home: &Path,
+    access_token: &str,
+    account_id: &str,
+    refresh_token: &str,
+    timeout: Duration,
+    max_retries: u32,
+) -> Result<serde_json::Value, CodexError> {
+    let mut token = access_token.to_string();
+    let mut renewed = false;
+    let mut attempt = 0;
+    loop {
+        let mut req = crate::http_client()
+            .get(CHATGPT_USAGE_URL)
+            .timeout(timeout)
+            .header("Accept", "application/json")
+            .header("Authorization", format!("Bearer {token}"))
+            .header("User-Agent", USER_AGENT);
+        if !account_id.is_empty() {
+            req = req.header("ChatGPT-Account-Id", account_id);
+        }
+
+        let (retryable, message) = match req.send().await {
+            Ok(resp) => {
+                let code = resp.status().as_u16();
+                if code == 401 && !renewed && !refresh_token.is_empty() {
+                    renewed = true;
+                    token = renew_token(home, &token, refresh_token, timeout).await?;
+                    continue;
+                }
+                if code == 401 || code == 403 {
+                    return Err(CodexError::SessionExpired);
+                }
+                if resp.status().is_success() {
+                    return resp
+                        .json::<serde_json::Value>()
+                        .await
+                        .map_err(|e| CodexError::Other(format!("Codex usage parse error: {e}")));
+                }
+                (code >= 500, format!("Codex usage request failed: {code}"))
+            }
+            Err(err) if err.is_timeout() => {
+                (true, "Usage request timed out. Please try again.".to_string())
+            }
+            Err(err) => (err.is_connect() || err.is_request() || err.is_body(), err.to_string()),
+        };
+        if !retryable || attempt >= max_retries {
+            return Err(CodexError::Other(message));
+        }
+        sleep_backoff(attempt).await;
+        attempt += 1;
+    }
+}
+
+async fn sleep_backoff(attempt: u32) {
+    let ms = 400u64 * u64::from(attempt + 1);
+    tokio::time::sleep(Duration::from_millis(ms)).await;
+}
+
+#[derive(Deserialize)]
+struct RefreshResponse {
+    access_token: Option<String>,
+    id_token: Option<String>,
+    refresh_token: Option<String>,
+}
+
+async fn renew_token(
+    home: &Path,
+    rejected_token: &str,
+    refresh_token: &str,
+    timeout: Duration,
+) -> Result<String, CodexError> {
+    // Codex may have renewed the login meanwhile. Refresh tokens are single-use,
+    // so spending ours again would sign the CLI out.
+    if let Some((_, current)) = identity(home) {
+        if !current.is_empty() && current != rejected_token {
+            return Ok(current);
+        }
+    }
+    let form = [
+        ("grant_type", "refresh_token"),
+        ("refresh_token", refresh_token),
+        ("client_id", CODEX_OAUTH_CLIENT_ID),
+    ];
+    let resp = crate::http_client()
+        .post(CODEX_OAUTH_TOKEN_URL)
+        .timeout(timeout)
+        .header("Accept", "application/json")
+        .header("User-Agent", USER_AGENT)
+        .form(&form)
+        .send()
+        .await
+        .map_err(|e| CodexError::Other(format!("token refresh failed: {e}")))?;
+    match resp.status().as_u16() {
+        200..=299 => {}
+        400 | 401 | 403 => return Err(CodexError::SessionExpired),
+        code => return Err(CodexError::Other(format!("token refresh failed: {code}"))),
+    }
+    let body: RefreshResponse = resp
+        .json()
+        .await
+        .map_err(|e| CodexError::Other(format!("token refresh parse: {e}")))?;
+    let new_access = body
+        .access_token
+        .clone()
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| CodexError::Other("token refresh: empty access_token".into()))?;
+    let _ = persist_tokens(&home.join("auth.json"), refresh_token, body);
+    Ok(new_access)
+}
+
+/// Write renewed tokens back, preserving unknown fields. Skipped when the file
+/// no longer holds the refresh token we spent (another account signed in).
+fn persist_tokens(path: &Path, spent_refresh_token: &str, new: RefreshResponse) -> Option<()> {
+    let raw = std::fs::read_to_string(path).ok()?;
+    let mut auth: serde_json::Value = serde_json::from_str(&raw).ok()?;
+    let tokens = auth.get_mut("tokens")?.as_object_mut()?;
+    if tokens.get("refresh_token")?.as_str()? != spent_refresh_token {
+        return None;
+    }
+    for (key, value) in [
+        ("access_token", new.access_token),
+        ("id_token", new.id_token),
+        ("refresh_token", new.refresh_token),
+    ] {
+        if let Some(value) = value.filter(|s| !s.is_empty()) {
+            tokens.insert(key.into(), value.into());
+        }
+    }
+    auth.as_object_mut()?
+        .insert("last_refresh".into(), chrono::Utc::now().to_rfc3339().into());
+    std::fs::write(path, serde_json::to_string_pretty(&auth).ok()?).ok()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::email_from_id_token;
+    use super::*;
     use base64::Engine;
 
     fn fake_jwt(payload: &str) -> String {
@@ -178,150 +330,57 @@ mod tests {
         assert_eq!(email_from_id_token(&fake_jwt("{\"email\":\"  \"}")), None);
         assert_eq!(email_from_id_token("not-a-jwt"), None);
     }
-}
 
-async fn send_with_retries(
-    client: &reqwest::Client,
-    access_token: &str,
-    account_id: &str,
-    refresh_token: &str,
-    max_retries: u32,
-) -> Result<serde_json::Value, CodexError> {
-    let mut last_error: Option<CodexError> = None;
-    let mut token = access_token.to_string();
-    let mut refreshed_once = false;
-    for attempt in 0..=max_retries {
-        let mut req = client
-            .get(CHATGPT_USAGE_URL)
-            .header("Accept", "application/json")
-            .header("Authorization", format!("Bearer {token}"))
-            .header("User-Agent", USER_AGENT);
-        if !account_id.is_empty() {
-            req = req.header("ChatGPT-Account-Id", account_id);
-        }
-
-        match req.send().await {
-            Ok(resp) => {
-                let status = resp.status();
-                if status.as_u16() == 401 || status.as_u16() == 403 {
-                    if !refreshed_once && !refresh_token.is_empty() {
-                        refreshed_once = true;
-                        match refresh_and_persist(client, refresh_token).await {
-                            Ok(new_token) => {
-                                token = new_token;
-                                continue;
-                            }
-                            Err(_) => return Err(CodexError::SessionExpired),
-                        }
-                    }
-                    return Err(CodexError::SessionExpired);
-                }
-                if !status.is_success() {
-                    let code = status.as_u16();
-                    let retryable = code == 429 || code >= 500;
-                    if retryable && attempt < max_retries {
-                        sleep_backoff(attempt).await;
-                        last_error =
-                            Some(CodexError::Other(format!("Codex usage request failed: {code}")));
-                        continue;
-                    }
-                    return Err(CodexError::Other(format!("Codex usage request failed: {code}")));
-                }
-                return resp
-                    .json::<serde_json::Value>()
-                    .await
-                    .map_err(|e| CodexError::Other(format!("Codex usage parse error: {e}")));
-            }
-            Err(err) => {
-                let retryable =
-                    err.is_timeout() || err.is_connect() || err.is_request() || err.is_body();
-                let msg = if err.is_timeout() {
-                    "Usage request timed out. Please try again.".to_string()
-                } else {
-                    err.to_string()
-                };
-                if retryable && attempt < max_retries {
-                    sleep_backoff(attempt).await;
-                    last_error = Some(CodexError::Other(msg));
-                    continue;
-                }
-                return Err(CodexError::Other(msg));
-            }
-        }
+    fn used(window: &WindowSlice) -> Option<f64> {
+        window.used_percent
     }
-    Err(last_error.unwrap_or_else(|| CodexError::Other("Usage request failed".into())))
-}
 
-async fn sleep_backoff(attempt: u32) {
-    let ms = 400u64 * u64::from(attempt + 1);
-    tokio::time::sleep(Duration::from_millis(ms)).await;
-}
-
-#[derive(Deserialize)]
-struct RefreshResponse {
-    access_token: Option<String>,
-    id_token: Option<String>,
-    refresh_token: Option<String>,
-}
-
-async fn refresh_and_persist(
-    client: &reqwest::Client,
-    refresh_token: &str,
-) -> Result<String, CodexError> {
-    let form = [
-        ("grant_type", "refresh_token"),
-        ("refresh_token", refresh_token),
-        ("client_id", CODEX_OAUTH_CLIENT_ID),
-    ];
-    let resp = client
-        .post(CODEX_OAUTH_TOKEN_URL)
-        .header("Accept", "application/json")
-        .header("User-Agent", USER_AGENT)
-        .form(&form)
-        .send()
-        .await
-        .map_err(|e| CodexError::Other(format!("token refresh failed: {e}")))?;
-    if !resp.status().is_success() {
-        return Err(CodexError::Other(format!(
-            "token refresh failed: {}",
-            resp.status().as_u16()
-        )));
+    #[test]
+    fn weekly_only_plan_is_not_shown_as_five_hour() {
+        // Pro response as of 2026-12: weekly limit in the primary slot.
+        let (session, weekly) = parse_windows(Some(&serde_json::json!({
+            "primary_window": { "used_percent": 39, "limit_window_seconds": 604800,
+                                "reset_after_seconds": 537782 },
+            "secondary_window": null
+        })));
+        assert_eq!((used(&session), used(&weekly)), (None, Some(39.0)));
+        assert_eq!(weekly.reset_after_seconds, Some(537782));
     }
-    let body: RefreshResponse = resp
-        .json()
-        .await
-        .map_err(|e| CodexError::Other(format!("token refresh parse: {e}")))?;
-    let new_access = body
-        .access_token
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| CodexError::Other("token refresh: empty access_token".into()))?;
 
-    // Write-back to auth.json preserving unknown fields.
-    let path = codex_home().join("auth.json");
-    if let Ok(raw) = std::fs::read_to_string(&path) {
-        if let Ok(mut v) = serde_json::from_str::<serde_json::Value>(&raw) {
-            if let Some(tokens) = v.get_mut("tokens").and_then(|t| t.as_object_mut()) {
-                tokens.insert(
-                    "access_token".into(),
-                    serde_json::Value::String(new_access.clone()),
-                );
-                if let Some(id) = body.id_token.filter(|s| !s.is_empty()) {
-                    tokens.insert("id_token".into(), serde_json::Value::String(id));
-                }
-                if let Some(rt) = body.refresh_token.filter(|s| !s.is_empty()) {
-                    tokens.insert("refresh_token".into(), serde_json::Value::String(rt));
-                }
-            }
-            if let Some(obj) = v.as_object_mut() {
-                obj.insert(
-                    "last_refresh".into(),
-                    serde_json::Value::String(chrono::Utc::now().to_rfc3339()),
-                );
-            }
-            if let Ok(json) = serde_json::to_string_pretty(&v) {
-                let _ = std::fs::write(&path, json);
-            }
-        }
+    #[test]
+    fn both_windows_and_missing_lengths() {
+        let (session, weekly) = parse_windows(Some(&serde_json::json!({
+            "primary_window": { "used_percent": 7, "limit_window_seconds": 18000 },
+            "secondary_window": { "used_percent": 1, "limit_window_seconds": 604800 }
+        })));
+        assert_eq!((used(&session), used(&weekly)), (Some(7.0), Some(1.0)));
+
+        let (session, weekly) = parse_windows(Some(&serde_json::json!({
+            "primary_window": { "used_percent": 7 }, "secondary_window": { "used_percent": 1 }
+        })));
+        assert_eq!((used(&session), used(&weekly)), (Some(7.0), Some(1.0)));
+
+        let (session, weekly) = parse_windows(None);
+        assert_eq!((used(&session), used(&weekly)), (None, None));
     }
-    Ok(new_access)
+
+    #[test]
+    fn renewed_tokens_never_overwrite_another_login() {
+        let path = std::env::temp_dir().join(format!("codex-auth-{}.json", std::process::id()));
+        let renewed = || RefreshResponse {
+            access_token: Some("new".into()),
+            id_token: None,
+            refresh_token: Some("r2".into()),
+        };
+        std::fs::write(&path, r#"{"auth_mode":"chatgpt","tokens":{"access_token":"old","refresh_token":"r1"}}"#).unwrap();
+        assert!(persist_tokens(&path, "other", renewed()).is_none());
+        assert!(std::fs::read_to_string(&path).unwrap().contains("old"));
+        assert!(persist_tokens(&path, "r1", renewed()).is_some());
+        let saved: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(saved["auth_mode"], "chatgpt");
+        assert_eq!(saved["tokens"]["access_token"], "new");
+        assert_eq!(saved["tokens"]["refresh_token"], "r2");
+        std::fs::remove_file(&path).unwrap();
+    }
 }

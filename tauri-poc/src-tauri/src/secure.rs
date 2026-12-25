@@ -11,14 +11,14 @@ pub fn protect(plaintext: &str) -> Option<String> {
     use windows::Win32::Security::Cryptography::{CryptProtectData, CRYPT_INTEGER_BLOB};
 
     let bytes = plaintext.as_bytes();
-    let mut input = CRYPT_INTEGER_BLOB {
+    let input = CRYPT_INTEGER_BLOB {
         cbData: bytes.len() as u32,
         pbData: bytes.as_ptr() as *mut u8,
     };
     let mut output = CRYPT_INTEGER_BLOB::default();
     let ok = unsafe {
         CryptProtectData(
-            &mut input,
+            &input,
             None,
             None,
             None,
@@ -48,14 +48,14 @@ pub fn unprotect(value: &str) -> Option<String> {
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(payload)
         .ok()?;
-    let mut input = CRYPT_INTEGER_BLOB {
+    let input = CRYPT_INTEGER_BLOB {
         cbData: bytes.len() as u32,
         pbData: bytes.as_ptr() as *mut u8,
     };
     let mut output = CRYPT_INTEGER_BLOB::default();
     let ok = unsafe {
         CryptUnprotectData(
-            &mut input,
+            &input,
             None,
             None,
             None,
@@ -87,4 +87,17 @@ pub fn unprotect(_value: &str) -> Option<String> {
 
 pub fn is_protected(value: &str) -> bool {
     value.starts_with(PREFIX)
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_protected_value_is_unreadable_and_comes_back() {
+        let stored = protect("sk-ant-sid01-secret").unwrap();
+        assert!(!stored.contains("secret"));
+        assert_eq!(unprotect(&stored).as_deref(), Some("sk-ant-sid01-secret"));
+        assert_eq!(unprotect("sk-ant-sid01-secret"), None);
+    }
 }

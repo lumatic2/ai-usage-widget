@@ -15,19 +15,19 @@
   });
   window.codexWidget = {
     getInitialState: () => invoke('get_initial_state'),
+    getPc: () => invoke('get_pc'),
+    setPcHeight: (height) => invoke('set_pc_height', { height }),
     getSettings: () => invoke('get_settings'),
     updateSettings: (partial) => invoke('update_settings', { partial }),
     setDisplayMode: (mode) => invoke('set_display_mode', { mode }),
-    refreshNow: () => invoke('refresh_now'),
+    // Forced: also renew readings that are still fresh.
+    refreshNow: (force = false) => invoke('refresh_now', { force }),
     claudeLogin: () => invoke('claude_login'),
     claudeLogout: () => invoke('claude_logout'),
     acceptConsent: (showClaude, showCodex) => invoke('accept_consent', { showClaude, showCodex }),
     hide: () => invoke('hide_widget'),
-    onState: (cb) => {
-      let unlistenFn = null;
-      listen('widget-state', (e) => cb(e.payload)).then((u) => { unlistenFn = u; });
-      return () => unlistenFn && unlistenFn();
-    }
+    onState: (cb) => listen('widget-state', (e) => cb(e.payload)),
+    onPc: (cb) => listen('pc', (e) => cb(e.payload))
   };
 })();
 
@@ -49,14 +49,13 @@ const claudePrimaryProgress = document.getElementById('claudePrimaryProgress');
 const claudeSecondaryProgress = document.getElementById('claudeSecondaryProgress');
 const claudePrimaryReset = document.getElementById('claudePrimaryReset');
 const claudeSecondaryReset = document.getElementById('claudeSecondaryReset');
-const claudeStatusPill = document.getElementById('claudeStatusPill');
+const claudeAgeTag = document.getElementById('claudeAgeTag');
+const codexAgeTag = document.getElementById('codexAgeTag');
 const claudeAccountTag = document.getElementById('claudeAccountTag');
 const codexAccountTag = document.getElementById('codexAccountTag');
 const claudeScopedList = document.getElementById('claudeScopedList');
-const claudeTodayLine = document.getElementById('claudeTodayLine');
-const codexTodayLine = document.getElementById('codexTodayLine');
-const geminiTodayLine = document.getElementById('geminiTodayLine');
 const claudeLoginWrap = document.getElementById('claudeLoginWrap');
+const claudeLoginHint = document.getElementById('claudeLoginHint');
 const claudeLoginBtn = document.getElementById('claudeLoginBtn');
 const hideButton = document.getElementById('hideButton');
 const errorBanner = document.getElementById('errorBanner');
@@ -92,6 +91,15 @@ const geminiErrorBanner = document.getElementById('geminiErrorBanner');
 const geminiErrorText = document.getElementById('geminiErrorText');
 const geminiErrorCloseButton = document.getElementById('geminiErrorCloseButton');
 const showGeminiInput = document.getElementById('showGeminiInput');
+const pcStrip = document.getElementById('pcStrip');
+const pcCpuBar = document.getElementById('pcCpuBar');
+const pcRamBar = document.getElementById('pcRamBar');
+const pcGpuBar = document.getElementById('pcGpuBar');
+const pcTemperature = document.getElementById('pcTemperature');
+const pcUsers = document.getElementById('pcUsers');
+const pcWaiting = document.getElementById('pcWaiting');
+const showPcRow = document.getElementById('showPcRow');
+const showPcInput = document.getElementById('showPcInput');
 const I18N = {
   en: {
     'settings.language': 'Language',
@@ -99,7 +107,10 @@ const I18N = {
     'settings.displayUsed': 'USED',
     'settings.displayLeft': 'LEFT',
     'settings.claudeSource': 'Claude account',
-    'settings.claudeSourceAuto': 'Auto',
+    'settings.claudeSourceAuto': 'Auto (Orca)',
+    'settings.showGemini': 'Show Gemini',
+    'settings.showPc': 'Show PC',
+    'settings.uiScale': 'Font size',
     'settings.claudeSourceCookie': 'claude.ai login',
     'settings.refresh': 'Refresh(s)',
     'settings.alerts': 'Usage alerts',
@@ -114,9 +125,10 @@ const I18N = {
     'firstRun.title': 'AI Usage Widget — first run',
     'firstRun.lede': 'This widget reads your local AI usage data.',
     'firstRun.detailIntro': 'On every refresh it reads:',
-    'firstRun.itemCodex': '<code>~/.codex/auth.json</code> (Codex bearer token)',
-    'firstRun.itemClaude': 'your claude.ai session cookie (after you sign in via the widget)',
-    'firstRun.detailPromise': 'These tokens are used only to call the official Claude / Codex usage APIs. They are never written back to disk by this app, never sent anywhere else, and never leave your machine.',
+    'firstRun.itemCodex': '<code>~/.codex/auth.json</code> (Codex login)',
+    'firstRun.itemClaude': '<code>~/.claude/.credentials.json</code> (Claude Code login), or your claude.ai session if you sign in via the widget',
+    'firstRun.itemOrca': 'if Orca is installed: which account it has selected, and that account\'s login',
+    'firstRun.detailPromise': 'These tokens are used only to call the official Claude / Codex usage APIs. They are never sent anywhere else. The widget stores only the claude.ai session (encrypted), and renews an expired Codex login in place.',
     'firstRun.quit': 'Quit',
     'firstRun.continue': 'Continue',
     'firstRun.panelsTitle': 'Which panels?',
@@ -131,9 +143,18 @@ const I18N = {
     'claude.clickLoginBelow': 'click LOGIN below',
     'claude.loginRequired': 'login required',
     'claude.session': 'claude.ai session',
+    'claude.expired': 'login expired',
+    'claude.runCli': 'run Claude Code',
     'claudeLoginHint': 'Click to sign in at claude.ai',
+    'claudeCliLoginHint': 'Use this account in Claude Code to renew it',
+    'claudeCliOrWebLoginHint': 'Use this account in Claude Code to renew it, or sign in to it here',
     'reset.dashes': 'reset --',
-    'reset.fmt': (h, m) => (h > 0 ? `reset ${h}h ${m}m` : `reset ${m}m`)
+    'reset.fmt': (d, h, m) => (d > 0 ? `reset ${d}d ${h}h` : h > 0 ? `reset ${h}h ${m}m` : `reset ${m}m`),
+    'age.fmt': (h, m) => (h > 0 ? `${h}h ${m}m ago` : `${m}m ago`),
+    'pc.noReading': 'no reading',
+    'pc.cores': (n) => `${n} cores`,
+    'pc.waiting': (n) => (n > 2 ? `${n} waiting for memory` : 'waiting for memory'),
+    'pc.waitingFor': (h, m) => (h > 0 ? `${h}h ${m}m` : `${m}m`)
   },
   ko: {
     'settings.language': '언어',
@@ -141,7 +162,10 @@ const I18N = {
     'settings.displayUsed': '사용',
     'settings.displayLeft': '잔여',
     'settings.claudeSource': 'Claude 계정',
-    'settings.claudeSourceAuto': '자동',
+    'settings.claudeSourceAuto': '자동 (Orca)',
+    'settings.showGemini': 'Gemini 표시',
+    'settings.showPc': 'PC 표시',
+    'settings.uiScale': '글자 크기',
     'settings.claudeSourceCookie': 'claude.ai 로그인',
     'settings.refresh': '갱신(초)',
     'settings.alerts': '사용량 알림',
@@ -156,9 +180,10 @@ const I18N = {
     'firstRun.title': 'AI Usage Widget — 첫 실행',
     'firstRun.lede': '이 위젯은 로컬 AI 사용량 데이터를 읽습니다.',
     'firstRun.detailIntro': '갱신할 때마다 다음을 읽습니다:',
-    'firstRun.itemCodex': '<code>~/.codex/auth.json</code> (Codex bearer 토큰)',
-    'firstRun.itemClaude': 'claude.ai 세션 쿠키 (위젯에서 로그인 후 사용)',
-    'firstRun.detailPromise': '이 토큰들은 Claude / Codex 공식 사용량 API를 호출할 때만 쓰입니다. 디스크에 다시 쓰이거나 외부로 전송되지 않으며, 기기를 떠나지 않습니다.',
+    'firstRun.itemCodex': '<code>~/.codex/auth.json</code> (Codex 로그인)',
+    'firstRun.itemClaude': '<code>~/.claude/.credentials.json</code> (Claude Code 로그인), 위젯에서 로그인했다면 claude.ai 세션',
+    'firstRun.itemOrca': 'Orca가 설치돼 있으면 선택된 계정과 그 계정의 로그인',
+    'firstRun.detailPromise': '이 토큰들은 Claude / Codex 공식 사용량 API를 호출할 때만 쓰입니다. 다른 곳으로는 전송되지 않습니다. 위젯이 저장하는 것은 claude.ai 세션(암호화)뿐이고, 만료된 Codex 로그인은 원래 파일에서 갱신합니다.',
     'firstRun.quit': '종료',
     'firstRun.continue': '계속',
     'firstRun.panelsTitle': '어떤 패널을 보여드릴까요?',
@@ -173,9 +198,18 @@ const I18N = {
     'claude.clickLoginBelow': '아래 LOGIN 클릭',
     'claude.loginRequired': '로그인 필요',
     'claude.session': 'claude.ai 세션',
+    'claude.expired': '로그인 만료',
+    'claude.runCli': 'Claude Code 실행',
     'claudeLoginHint': 'claude.ai에 로그인하려면 클릭',
+    'claudeCliLoginHint': '이 계정으로 Claude Code를 쓰면 갱신됩니다',
+    'claudeCliOrWebLoginHint': '이 계정으로 Claude Code를 쓰면 갱신됩니다. 여기서 로그인해도 됩니다',
     'reset.dashes': '리셋 --',
-    'reset.fmt': (h, m) => (h > 0 ? `리셋 ${h}시 ${m}분` : `리셋 ${m}분`)
+    'reset.fmt': (d, h, m) => (d > 0 ? `리셋 ${d}일 ${h}시간` : h > 0 ? `리셋 ${h}시간 ${m}분` : `리셋 ${m}분`),
+    'age.fmt': (h, m) => (h > 0 ? `${h}시간 ${m}분 전` : `${m}분 전`),
+    'pc.noReading': '측정 없음',
+    'pc.cores': (n) => `${n}코어`,
+    'pc.waiting': (n) => (n > 2 ? `메모리 기다리는 작업 ${n}개` : '메모리 기다리는 작업'),
+    'pc.waitingFor': (h, m) => (h > 0 ? `${h}시간 ${m}분` : `${m}분`)
   }
 };
 
@@ -199,6 +233,7 @@ let currentClaudeErrorKey = null;
 let dismissedClaudeErrorKey = null;
 let settingsPanelOpen = false;
 let claudeLoginErrorTimeout = null;
+let currentPc = null;
 
 function normalizePanelVisibility(value, fallback = true) {
   return typeof value === 'boolean' ? value : fallback;
@@ -207,6 +242,18 @@ function normalizePanelVisibility(value, fallback = true) {
 function applyUiScale(scale) {
   const clamped = Math.max(0.7, Math.min(1.5, Number(scale) || 1));
   document.documentElement.style.zoom = String(clamped);
+  setSmallTextSizes();
+}
+
+// At 10 and 11 screen pixels the pixel font draws C like O and 8 like 0.
+function setSmallTextSizes() {
+  const root = document.documentElement.style;
+  const zoom = Number(root.zoom || 1) * devicePixelRatio;
+  for (const [name, size] of [['--text-small', 12], ['--text-tiny', 10]]) {
+    const onScreen = size * zoom;
+    const isLegible = onScreen <= 9.4 || onScreen >= 11.6;
+    root.setProperty(name, `${(isLegible ? onScreen : onScreen < 10.5 ? 9 : 12) / zoom}px`);
+  }
 }
 
 function pickClosestScaleOption(scale) {
@@ -227,6 +274,7 @@ function applyPanelVisibility(showClaude, showCodex, showGemini) {
   claudeColumn.classList.toggle('col--hidden', !nextShowClaude);
   codexColumn.classList.toggle('col--hidden', !nextShowCodex);
   if (geminiColumn) geminiColumn.classList.toggle('col--hidden', !nextShowGemini);
+  pcStrip.hidden = !currentPc || !showPcInput.checked;
 }
 
 function enforcePanelToggleRule(changedInput) {
@@ -254,8 +302,15 @@ function syncSettingsInputs(settings) {
   showClaudeInput.checked = normalizePanelVisibility(settings.showClaude, true);
   showCodexInput.checked = normalizePanelVisibility(settings.showCodex, true);
   showGeminiInput.checked = normalizePanelVisibility(settings.showGemini, false);
+  showPcInput.checked = normalizePanelVisibility(settings.showPc, true);
   enforcePanelToggleRule(showClaudeInput.checked ? showCodexInput : showClaudeInput);
   applyPanelVisibility(showClaudeInput.checked, showCodexInput.checked, showGeminiInput.checked);
+}
+
+// What a dismissed error is remembered by. Numbers don't count: "next try in 4m"
+// is the same news as "in 5m".
+function errorKey(error) {
+  return String(error).trim().replace(/\d+/g, '#');
 }
 
 function render(state) {
@@ -266,50 +321,87 @@ function render(state) {
   const codexState = state.codex || {};
   const isCodexConfigured = codexState.isConfigured !== false;
   const hasError = Boolean(state.error) && isCodexConfigured && !codexState.isCached;
-  currentErrorKey = hasError ? String(state.error).trim() : null;
+  currentErrorKey = hasError ? errorKey(state.error) : null;
   const shouldShowError = hasError && currentErrorKey !== dismissedErrorKey;
   errorBanner.hidden = !shouldShowError;
   if (hasError) {
-    errorText.textContent = currentErrorKey;
+    errorText.textContent = String(state.error).trim();
   } else {
     dismissedErrorKey = null;
   }
 
   renderClaudeSection(state.claude, displayMode);
   renderGeminiSection(state.gemini);
-
-  const tokenCost = state.tokenCost || {};
-  renderTodayLine(claudeTodayLine, tokenCost.claude);
-  renderTodayLine(codexTodayLine, tokenCost.codex);
-  renderTodayLine(geminiTodayLine, tokenCost.gemini);
 }
 
-function formatTokensCompact(n) {
-  if (!Number.isFinite(n) || n <= 0) return '0';
-  if (n >= 1e9) return `${(n / 1e9).toFixed(1)}B`;
-  if (n >= 1e6) return `${(n / 1e6).toFixed(1)}M`;
-  if (n >= 1e3) return `${(n / 1e3).toFixed(1)}K`;
-  return String(n);
+function renderPcBar(bar, percent, text) {
+  bar.classList.toggle('pixel-bar--disabled', percent === null);
+  bar.querySelector('.bar-value').textContent = text;
+  bar.querySelector('.bar-progress-fill').style.width = `${clampPercentForBar(percent)}%`;
 }
 
-// Local session-file aggregation: fresh input + output today, plus est. cost.
-function renderTodayLine(el, usage) {
-  const u = usage || {};
-  const tokens = (u.billableInputTokens || 0) + (u.outputTokens || 0);
-  const anyActivity = tokens > 0 || (u.cacheReadTokens || 0) > 0;
-  el.hidden = !anyActivity;
-  if (!anyActivity) {
-    el.textContent = '';
+function pcCell(className, text) {
+  const cell = document.createElement('span');
+  cell.className = className;
+  cell.textContent = text;
+  return cell;
+}
+
+// Who, and the program if that says more.
+function pcName({ who, what }) {
+  const name = pcCell('pc-name', '');
+  name.append(pcCell('pc-who', who || what));
+  name.title = who || what;
+  if (who && who !== what) {
+    name.append(pcCell('pc-what', what));
+    name.title += ` · ${what}`;
+  }
+  return name;
+}
+
+// `pc` is null when no program measures this PC; `pc.load` while it has stopped.
+function renderPc(pc) {
+  currentPc = pc;
+  showPcRow.hidden = !pc;
+  pcStrip.hidden = !pc || !showPcInput.checked;
+  if (pcStrip.hidden) {
     return;
   }
-  const cost = Number(u.costUsd) || 0;
-  const costText = `~$${cost.toFixed(2)}${u.hasUnpricedModel ? '+' : ''}`;
-  el.textContent = `TODAY ${costText} · ${formatTokensCompact(tokens)} tok`;
-  el.title =
-    `in ${formatTokensCompact(u.inputTokens || 0)}` +
-    ` · out ${formatTokensCompact(u.outputTokens || 0)}` +
-    ` · cache read ${formatTokensCompact(u.cacheReadTokens || 0)}` +
-    ` · cache write ${formatTokensCompact(u.cacheCreationTokens || 0)}`;
+  const load = pc.load;
+  const gpu = load?.gpu;
+  const gb = (mb, digits) => (mb / 1024).toFixed(digits);
+  renderPcBar(pcCpuBar, load ? load.cpu.pct : null, load ? `${Math.round(load.cpu.pct)}%` : '--');
+  renderPcBar(
+    pcRamBar,
+    load ? (load.ram.used_mb / load.ram.total_mb) * 100 : null,
+    load ? `${gb(load.ram.used_mb, 0)}/${gb(load.ram.total_mb, 0)} GB` : '--'
+  );
+  renderPcBar(pcGpuBar, gpu ? gpu.pct : null, gpu ? `${Math.round(gpu.pct)}%` : '--');
+  pcTemperature.textContent = gpu ? `${Math.round(gpu.temp)}°C` : '';
+  pcGpuBar.style.visibility = load && !gpu ? 'hidden' : '';
+
+  if (!load) {
+    pcUsers.replaceChildren(pcCell('', t('pc.noReading')));
+    pcWaiting.replaceChildren();
+    return;
+  }
+  // Something waits for memory: what matters then is who has it.
+  const isShort = load.waiting.length > 0;
+  const users = (isShort ? load.ram : load.cpu).top.slice(0, 3);
+  pcUsers.replaceChildren(
+    ...users.flatMap((user) => [
+      pcName(user),
+      pcCell(`pc-amount${isShort ? '' : ' pc-amount--sorted'}`, t('pc.cores')(user.cores.toFixed(1))),
+      pcCell(`pc-amount${isShort ? ' pc-amount--sorted' : ''}`, `${gb(user.mb, user.mb < 10240 ? 1 : 0)} GB`)
+    ])
+  );
+  pcWaiting.replaceChildren(
+    ...(isShort ? [pcCell('pc-waiting-title', t('pc.waiting')(load.waiting.length))] : []),
+    ...load.waiting.slice(0, 2).flatMap((task) => {
+      const minutes = Math.max(1, Math.floor((Date.now() / 1000 - task.since) / 60));
+      return [pcName(task), pcCell('pc-amount', t('pc.waitingFor')(Math.floor(minutes / 60), minutes % 60))];
+    })
+  );
 }
 
 function renderGeminiSection(state) {
@@ -397,6 +489,17 @@ function renderAccountTag(el, label) {
   el.title = text;
 }
 
+// Shown while the numbers are from an earlier reading; hovering tells why.
+function renderAgeTag(el, state, error) {
+  el.hidden = !state.isCached;
+  if (!state.isCached) {
+    return;
+  }
+  const minutes = Math.max(1, Math.round(state.ageSeconds / 60));
+  el.textContent = t('age.fmt')(Math.floor(minutes / 60), minutes % 60);
+  el.title = String(error || '').trim();
+}
+
 function renderCodexSection(state, displayMode) {
   const codexState = state.codex || {};
   const isConfigured = codexState.isConfigured !== false;
@@ -408,12 +511,17 @@ function renderCodexSection(state, displayMode) {
     ? ` · ${String(state.planType).toLowerCase()}`
     : '';
   renderAccountTag(codexAccountTag, codexState.accountEmail ? codexState.accountEmail + planSuffix : '');
+  renderAgeTag(codexAgeTag, codexState, state.error);
 
   codexSection.classList.toggle('stack--disabled', disable);
   codexPrimaryBar.classList.toggle('pixel-bar--disabled', disable);
   codexSecondaryBar.classList.toggle('pixel-bar--disabled', disable);
   codexPrimaryBar.classList.toggle('pixel-bar--stale', isCached);
   codexSecondaryBar.classList.toggle('pixel-bar--stale', isCached);
+
+  if (disable) {
+    showWindowCards({ primaryValue, secondaryValue }, false, false);
+  }
 
   if (!isConfigured) {
     primaryValue.textContent = 'OFF';
@@ -442,7 +550,21 @@ function renderCodexSection(state, displayMode) {
   );
 }
 
+// Some plans have no 5-hour (or no weekly) limit. Hide that card, but keep both
+// as placeholders when there is no reading at all.
+function showWindowCards(elements, hasPrimary, hasSecondary) {
+  const none = !hasPrimary && !hasSecondary;
+  elements.primaryValue.closest('.pixel-card-wrap').hidden = !hasPrimary && !none;
+  elements.secondaryValue.closest('.pixel-card-wrap').hidden = !hasSecondary && !none;
+}
+
+// An old reading knows no percentage for a limit that was reset since then.
+function hasLimit(window) {
+  return Number.isFinite(window?.usedPercent) || Number.isFinite(window?.resetAfterSeconds);
+}
+
 function renderUsageSection(elements, state, displayMode) {
+  showWindowCards(elements, hasLimit(state.primary), hasLimit(state.secondary));
   const primary = resolveDisplayPercent(state.primary?.usedPercent, displayMode);
   const secondary = resolveDisplayPercent(state.secondary?.usedPercent, displayMode);
 
@@ -454,7 +576,7 @@ function renderUsageSection(elements, state, displayMode) {
   elements.secondaryReset.textContent = formatReset(state.secondary?.resetAfterSeconds);
 }
 
-function renderClaudeScopedList(scoped, displayMode) {
+function renderClaudeScopedList(scoped, displayMode, isCached = false) {
   const items = Array.isArray(scoped) ? scoped : [];
   claudeScopedList.hidden = items.length === 0;
   claudeScopedList.innerHTML = '';
@@ -463,7 +585,7 @@ function renderClaudeScopedList(scoped, displayMode) {
     wrap.className = 'pixel-card-wrap';
 
     const bar = document.createElement('div');
-    bar.className = 'pixel-bar pixel-bar--rose';
+    bar.className = `pixel-bar pixel-bar--rose${isCached ? ' pixel-bar--stale' : ''}`;
 
     const left = document.createElement('div');
     left.className = 'bar-left';
@@ -514,8 +636,19 @@ function renderClaudeSection(claudeState, displayMode) {
   claudeSecondaryBar.classList.toggle('pixel-bar--disabled', disableBars);
   claudePrimaryBar.classList.toggle('pixel-bar--stale', isCached && !disableBars);
   claudeSecondaryBar.classList.toggle('pixel-bar--stale', isCached && !disableBars);
-  claudeLoginWrap.hidden = !disableBars;
+  claudeLoginWrap.hidden = !disableBars || !(state.usesCliLogin || state.canSignInHere);
+  claudeLoginBtn.hidden = !state.canSignInHere;
+  const cliHint = state.canSignInHere ? 'claudeCliOrWebLoginHint' : 'claudeCliLoginHint';
+  claudeLoginHint.textContent = t(state.usesCliLogin ? cliHint : 'claudeLoginHint');
   renderAccountTag(claudeAccountTag, state.accountLabel);
+  renderAgeTag(claudeAgeTag, state, state.error);
+  if (disableBars) {
+    showWindowCards(
+      { primaryValue: claudePrimaryValue, secondaryValue: claudeSecondaryValue },
+      false,
+      false
+    );
+  }
 
   if (!isConfigured) {
     claudePrimaryValue.textContent = '--%';
@@ -523,8 +656,7 @@ function renderClaudeSection(claudeState, displayMode) {
     claudePrimaryProgress.style.width = '0%';
     claudeSecondaryProgress.style.width = '0%';
     claudePrimaryReset.textContent = t('claude.notSignedIn');
-    claudeSecondaryReset.textContent = t('claude.clickLoginBelow');
-    claudeStatusPill.hidden = true;
+    claudeSecondaryReset.textContent = t(state.canSignInHere ? 'claude.clickLoginBelow' : 'claude.runCli');
     claudeErrorBanner.hidden = true;
     dismissedClaudeErrorKey = null;
     currentClaudeErrorKey = null;
@@ -537,9 +669,8 @@ function renderClaudeSection(claudeState, displayMode) {
     claudeSecondaryValue.textContent = '--%';
     claudePrimaryProgress.style.width = '0%';
     claudeSecondaryProgress.style.width = '0%';
-    claudePrimaryReset.textContent = t('claude.loginRequired');
-    claudeSecondaryReset.textContent = t('claude.session');
-    claudeStatusPill.hidden = true;
+    claudePrimaryReset.textContent = t(state.usesCliLogin ? 'claude.expired' : 'claude.loginRequired');
+    claudeSecondaryReset.textContent = t(state.usesCliLogin ? 'claude.runCli' : 'claude.session');
     claudeErrorBanner.hidden = true;
     dismissedClaudeErrorKey = null;
     currentClaudeErrorKey = null;
@@ -560,16 +691,14 @@ function renderClaudeSection(claudeState, displayMode) {
     displayMode
   );
 
-  renderClaudeScopedList(state.scoped, displayMode);
-
-  claudeStatusPill.hidden = true;
+  renderClaudeScopedList(state.scoped, displayMode, isCached);
 
   const hasClaudeError = Boolean(state.error) && !state.isCached;
-  currentClaudeErrorKey = hasClaudeError ? String(state.error).trim() : null;
+  currentClaudeErrorKey = hasClaudeError ? errorKey(state.error) : null;
   const shouldShowClaudeError = hasClaudeError && currentClaudeErrorKey !== dismissedClaudeErrorKey;
   claudeErrorBanner.hidden = !shouldShowClaudeError;
   if (hasClaudeError) {
-    claudeErrorText.textContent = currentClaudeErrorKey;
+    claudeErrorText.textContent = String(state.error).trim();
   } else {
     dismissedClaudeErrorKey = null;
   }
@@ -580,9 +709,10 @@ function formatReset(totalSeconds) {
     return t('reset.dashes');
   }
   const seconds = Math.max(0, Math.round(totalSeconds));
-  const hours = Math.floor(seconds / 3600);
+  const days = Math.floor(seconds / 86400);
+  const hours = Math.floor((seconds % 86400) / 3600);
   const minutes = Math.floor((seconds % 3600) / 60);
-  return t('reset.fmt')(hours, minutes);
+  return t('reset.fmt')(days, hours, minutes);
 }
 
 function formatPercent(value) {
@@ -664,8 +794,10 @@ firstRunPanels.querySelectorAll('[data-panel-pick]').forEach((btn) => {
   });
 });
 
-window.codexWidget.getInitialState().then(render);
 window.codexWidget.onState(render);
+// Also fires when the widget is moved to a screen with another scale.
+window.addEventListener('resize', setSmallTextSizes);
+window.codexWidget.onPc(renderPc);
 languageSelect.addEventListener('change', () => {
   currentLanguage = languageSelect.value === 'ko' ? 'ko' : 'en';
   applyI18n();
@@ -674,6 +806,20 @@ languageSelect.addEventListener('change', () => {
 applyI18n();
 window.codexWidget.getSettings().then((settings) => {
   syncSettingsInputs(settings);
+  // After the settings, so the first render already uses the chosen language.
+  window.codexWidget.getInitialState().then(render);
+  window.codexWidget.getPc().then((pc) => {
+    renderPc(pc);
+    // The window grows and shrinks with the strip. Wait for a size that stays: it
+    // may be in the middle of being resized by hand.
+    let timer;
+    new ResizeObserver(() => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        window.codexWidget.setPcHeight(Math.round(pcStrip.getBoundingClientRect().height * devicePixelRatio));
+      }, 300);
+    }).observe(pcStrip);
+  });
   if (!settings.consentAccepted) {
     showFirstRunStep('consent');
     firstRunOverlay.hidden = false;
@@ -720,6 +866,10 @@ showGeminiInput.addEventListener('change', () => {
   applyPanelVisibility(showClaudeInput.checked, showCodexInput.checked, showGeminiInput.checked);
 });
 
+showPcInput.addEventListener('change', () => {
+  renderPc(currentPc);
+});
+
 uiScaleSelect.addEventListener('change', () => {
   applyUiScale(Number(uiScaleSelect.value) || 1);
 });
@@ -737,6 +887,7 @@ settingsSaveButton.addEventListener('click', async () => {
     showClaude: Boolean(showClaudeInput.checked),
     showCodex: Boolean(showCodexInput.checked),
     showGemini: Boolean(showGeminiInput.checked),
+    showPc: Boolean(showPcInput.checked),
     uiScale: Number(uiScaleSelect.value) || 1
   };
 
@@ -752,7 +903,7 @@ settingsSaveButton.addEventListener('click', async () => {
 });
 
 settingsRefreshButton.addEventListener('click', () => {
-  window.codexWidget.refreshNow();
+  window.codexWidget.refreshNow(true);
 });
 
 claudeLoginBtn.addEventListener('click', async () => {

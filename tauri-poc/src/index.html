@@ -25,7 +25,7 @@
           <div class="col col--claude">
             <div class="title-row title-row--claude">
               <span class="title-text title-text--claude">CLAUDE</span>
-              <span id="claudeStatusPill" hidden></span>
+              <span class="age-tag" id="claudeAgeTag" hidden></span>
             </div>
             <div class="account-tag" id="claudeAccountTag" hidden></div>
             <div class="stack stack--claude" id="claudeSection">
@@ -53,7 +53,6 @@
               </div>
               <div id="claudeScopedList" class="stack" hidden></div>
             </div>
-            <div class="today-line" id="claudeTodayLine" hidden></div>
             <div class="claude-login-wrap" id="claudeLoginWrap" hidden>
               <button class="claude-login-btn no-drag" id="claudeLoginBtn" type="button">LOGIN</button>
               <span class="claude-login-hint" id="claudeLoginHint" data-i18n="claudeLoginHint">Click to sign in at claude.ai</span>
@@ -67,7 +66,7 @@
           <div class="col col--codex">
             <div class="title-row title-row--codex">
               <span class="title-text">CODEX</span>
-              <span id="codexStatusPill" hidden></span>
+              <span class="age-tag" id="codexAgeTag" hidden></span>
             </div>
             <div class="account-tag" id="codexAccountTag" hidden></div>
             <div class="stack" id="codexSection">
@@ -94,7 +93,6 @@
                 <div class="reset-tag" id="secondaryResetTag"><span class="reset-tag-text" id="secondaryReset">reset --</span></div>
               </div>
             </div>
-            <div class="today-line" id="codexTodayLine" hidden></div>
             <div class="error-banner" id="errorBanner" hidden>
               <span class="error-label">ERROR</span>
               <span class="error-text" id="errorText">Unable to refresh usage.</span>
@@ -104,7 +102,6 @@
           <div class="col col--gemini">
             <div class="title-row title-row--gemini">
               <span class="title-text title-text--gemini">GEMINI</span>
-              <span id="geminiStatusPill" hidden></span>
             </div>
             <div class="stack stack--gemini" id="geminiSection">
               <div id="geminiQuotaList" class="stack" hidden></div>
@@ -112,13 +109,32 @@
                 <span class="reset-tag-text" id="geminiTodayTag">no quota data</span>
               </div>
             </div>
-            <div class="today-line" id="geminiTodayLine" hidden></div>
             <div class="error-banner" id="geminiErrorBanner" hidden>
               <span class="error-label">GEMINI</span>
               <span class="error-text" id="geminiErrorText"></span>
               <button class="error-close no-drag" id="geminiErrorCloseButton" type="button">x</button>
             </div>
           </div>
+        </div>
+        <div class="pc-strip" id="pcStrip" hidden>
+          <div class="pixel-bar pixel-bar--steel" id="pcCpuBar">
+            <span class="bar-label">CPU</span>
+            <span class="bar-value">--</span>
+            <div class="bar-progress"><span class="bar-progress-fill bar-progress-fill--steel"></span></div>
+          </div>
+          <div class="pixel-bar pixel-bar--steel" id="pcRamBar">
+            <span class="bar-label">RAM</span>
+            <span class="bar-value">--</span>
+            <div class="bar-progress"><span class="bar-progress-fill bar-progress-fill--steel"></span></div>
+          </div>
+          <div class="pixel-bar pixel-bar--steel" id="pcGpuBar">
+            <span class="bar-label">GPU</span>
+            <span class="pc-temperature" id="pcTemperature"></span>
+            <span class="bar-value">--</span>
+            <div class="bar-progress"><span class="bar-progress-fill bar-progress-fill--steel"></span></div>
+          </div>
+          <div class="pc-users" id="pcUsers"></div>
+          <div class="pc-waiting" id="pcWaiting"></div>
         </div>
         <section class="settings-panel no-drag" id="settingsPanel" hidden>
           <div class="settings-row">
@@ -138,7 +154,7 @@
           <div class="settings-row">
             <label class="settings-label" for="claudeSourceSelect" data-i18n="settings.claudeSource">Claude account</label>
             <select class="settings-input" id="claudeSourceSelect">
-              <option value="auto" data-i18n="settings.claudeSourceAuto">Auto</option>
+              <option value="auto" data-i18n="settings.claudeSourceAuto">Auto (Orca)</option>
               <option value="oauth">Claude Code</option>
               <option value="cookie" data-i18n="settings.claudeSourceCookie">claude.ai login</option>
             </select>
@@ -180,6 +196,10 @@
             <label class="settings-label settings-label--check" for="showGeminiInput" data-i18n="settings.showGemini">Show Gemini</label>
             <input id="showGeminiInput" type="checkbox" />
           </div>
+          <div class="settings-row settings-row--check" id="showPcRow" hidden>
+            <label class="settings-label settings-label--check" for="showPcInput" data-i18n="settings.showPc">Show PC</label>
+            <input id="showPcInput" type="checkbox" />
+          </div>
           <div class="settings-actions">
             <button class="settings-btn" id="settingsSaveButton" type="button" data-i18n="settings.save">Save</button>
             <button class="settings-btn" id="settingsRefreshButton" type="button" data-i18n="settings.refreshNow">Refresh</button>
@@ -198,10 +218,11 @@
           <p class="first-run-lede" data-i18n="firstRun.lede">This widget reads your local AI usage data.</p>
           <p class="first-run-detail" data-i18n="firstRun.detailIntro">On every refresh it reads:</p>
           <ul class="first-run-list">
-            <li data-i18n-html="firstRun.itemCodex"><code>~/.codex/auth.json</code> (Codex bearer token)</li>
-            <li data-i18n="firstRun.itemClaude">your claude.ai session cookie (after you sign in via the widget)</li>
+            <li data-i18n-html="firstRun.itemCodex"><code>~/.codex/auth.json</code> (Codex login)</li>
+            <li data-i18n-html="firstRun.itemClaude"><code>~/.claude/.credentials.json</code> (Claude Code login)</li>
+            <li data-i18n="firstRun.itemOrca">if Orca is installed: which account it has selected, and that account's login</li>
           </ul>
-          <p class="first-run-detail" data-i18n="firstRun.detailPromise">These tokens are used only to call the official Claude / Codex usage APIs. They are never written back to disk by this app, never sent anywhere else, and never leave your machine.</p>
+          <p class="first-run-detail" data-i18n="firstRun.detailPromise">These tokens are used only to call the official Claude / Codex usage APIs. They are never sent anywhere else. The widget stores only the claude.ai session (encrypted), and renews an expired Codex login in place.</p>
           <div class="first-run-actions">
             <button class="first-run-btn first-run-btn--secondary" id="firstRunQuitBtn" type="button" data-i18n="firstRun.quit">Quit</button>
             <button class="first-run-btn first-run-btn--primary" id="firstRunContinueBtn" type="button" data-i18n="firstRun.continue">Continue</button>
