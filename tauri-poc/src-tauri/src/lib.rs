@@ -184,6 +184,9 @@ struct PublicSettings {
     width: Option<u32>,
     #[serde(default)]
     height: Option<u32>,
+    /// The place and the size above are in its pixels.
+    #[serde(default)]
+    screen: Option<window::Screen>,
     /// Which Claude account feeds the panel: "auto" (the account selected in
     /// Orca, else Claude Code's own login) or "oauth" (always Claude Code's own
     /// login).
@@ -246,6 +249,7 @@ impl Default for PublicSettings {
             y: 40,
             width: None,
             height: None,
+            screen: None,
             claude_source: default_claude_source(),
             check_updates: true,
             consent_accepted: false,
@@ -1027,27 +1031,21 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if window.label() != "main" { return; }
-            if let WindowEvent::CloseRequested { api, .. } = event {
-                // Only "Quit" ends the widget.
-                api.prevent_close();
-                tauri::async_runtime::spawn(window::hide_widget(window.app_handle().clone()));
-                return;
-            }
-            let Some(state) = window.app_handle().try_state::<AppState>() else { return };
-            let Ok(mut settings) = state.settings.lock() else { return };
             match event {
-                // Windows parks minimized windows at -32000.
-                WindowEvent::Moved(pos) if pos.x > -32000 => {
-                    settings.x = pos.x;
-                    settings.y = pos.y;
+                // Only "Quit" ends the widget.
+                WindowEvent::CloseRequested { api, .. } => {
+                    api.prevent_close();
+                    tauri::async_runtime::spawn(window::hide_widget(window.app_handle().clone()));
                 }
-                WindowEvent::Resized(size) if size.width > 0 && size.height > 0 => {
-                    settings.width = Some(size.width);
-                    settings.height = Some(size.height);
+                WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
+                    let Some(state) = window.app_handle().try_state::<AppState>() else { return };
+                    let Ok(mut settings) = state.settings.lock() else { return };
+                    if window::remember(window, &mut settings).is_ok() {
+                        state.settings_dirty.store(true, Ordering::Relaxed);
+                    }
                 }
-                _ => return,
+                _ => {}
             }
-            state.settings_dirty.store(true, Ordering::Relaxed);
         })
         .invoke_handler(tauri::generate_handler![
             get_initial_state,

@@ -29,7 +29,7 @@ It sends nothing else, and nothing to anybody else.
 
 Only on your PC:
 
-- your settings: `%APPDATA%\com.lumatic2.ai-usage-widget\settings.json`
+- your settings, and where on which monitor the widget is: `%APPDATA%\com.lumatic2.ai-usage-widget\settings.json`
 - the last percentages of each Claude account, with the account's id (or its e-mail address, if it has no id): `claude-usage.json` in the same folder. After three hours a reading is no longer used, and the next one deletes it
 - a renewed Codex login, in the file that it came from. There is no other copy of a login
 - the working files of the browser engine that draws the widget: `%LOCALAPPDATA%\com.lumatic2.ai-usage-widget`

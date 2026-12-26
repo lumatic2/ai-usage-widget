@@ -1,13 +1,14 @@
 //! The widget's window, its tray icon and menu, and the settings window.
 
 use crate::{AppState, PublicSettings};
+use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::menu::{Menu, MenuBuilder};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::window::Color;
 use tauri::{
-    AppHandle, LogicalUnit, Manager, PhysicalPosition, PhysicalSize, Theme, WebviewUrl,
-    WebviewWindow, WebviewWindowBuilder, WindowSizeConstraints, Wry,
+    AppHandle, LogicalUnit, Manager, Monitor, PhysicalPosition, PhysicalSize, Theme, WebviewUrl,
+    WebviewWindow, WebviewWindowBuilder, Window, WindowSizeConstraints, Wry,
 };
 use tauri_plugin_notification::NotificationExt;
 
@@ -23,7 +24,7 @@ const GAP: i32 = 12;
 const TRAY: &str = "widget";
 
 /// Part of the screen, in physical pixels.
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
 struct Rect {
     left: i32,
     top: i32,
@@ -40,6 +41,30 @@ impl Rect {
             bottom: position.y + size.height as i32,
         }
     }
+}
+
+/// A monitor. Its name stays when the monitors are arranged differently, for example
+/// because one of them is off.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct Screen {
+    name: String,
+    area: Rect,
+    scale: f64,
+}
+
+impl Screen {
+    fn new(monitor: &Monitor) -> Option<Screen> {
+        Some(Screen {
+            name: monitor.name()?.clone(),
+            area: Rect::new(*monitor.position(), *monitor.size()),
+            scale: monitor.scale_factor(),
+        })
+    }
+}
+
+fn screens(win: &WebviewWindow) -> Vec<Screen> {
+    let monitors = win.available_monitors().unwrap_or_default();
+    monitors.iter().filter_map(Screen::new).collect()
 }
 
 fn main_window(app: &AppHandle) -> Option<WebviewWindow> {
@@ -75,11 +100,29 @@ fn set_size(
     win.set_size(PhysicalSize { width, height })
 }
 
+/// Note where the widget is and how large, for its next start.
+pub fn remember(window: &Window, settings: &mut PublicSettings) -> tauri::Result<()> {
+    let (position, size) = (window.outer_position()?, window.inner_size()?);
+    // Windows parks minimized windows at -32000.
+    if position.x > -32000 && size.width > 0 && size.height > 0 {
+        (settings.x, settings.y) = (position.x, position.y);
+        (settings.width, settings.height) = (Some(size.width), Some(size.height));
+        settings.screen = window.current_monitor()?.as_ref().and_then(Screen::new);
+    }
+    Ok(())
+}
+
 /// Put the widget where it was, as large as it was.
 pub fn restore(app: &AppHandle, settings: &PublicSettings) {
     let Some(win) = main_window(app) else { return };
-    let _ = win.set_position(visible_position(&win, settings.x, settings.y));
-    let _ = set_size(&win, settings, settings.width, settings.height.unwrap_or(FIRST_HEIGHT));
+    let _ = win.set_position(remembered_position(settings, &screens(&win)));
+    let rescale = match (&settings.screen, win.scale_factor()) {
+        (Some(old), Ok(scale)) => scale / old.scale,
+        _ => 1.0,
+    };
+    let size = |physical: u32| (f64::from(physical) * rescale).round() as u32;
+    let height = settings.height.map_or(FIRST_HEIGHT, size);
+    let _ = set_size(&win, settings, settings.width.map(size), height);
     let _ = win.set_always_on_top(settings.always_on_top);
     // It opens without taking the keyboard from other programs. Only the question of
     // the first start needs it.
@@ -88,16 +131,21 @@ pub fn restore(app: &AppHandle, settings: &PublicSettings) {
     }
 }
 
-/// The given position, or the first one when it is on no connected monitor.
-fn visible_position(win: &WebviewWindow, x: i32, y: i32) -> PhysicalPosition<i32> {
-    let monitors = win.available_monitors().unwrap_or_default();
+/// The same place on the screen that the widget was on, wherever that screen is now. If
+/// nobody could see the widget there, it starts over.
+fn remembered_position(settings: &PublicSettings, screens: &[Screen]) -> PhysicalPosition<i32> {
+    let (mut x, mut y) = (settings.x, settings.y);
+    if let Some(old) = &settings.screen {
+        if let Some(now) = screens.iter().find(|screen| screen.name == old.name) {
+            x += now.area.left - old.area.left;
+            y += now.area.top - old.area.top;
+        }
+    }
     // Enough of the title area must be reachable to drag the widget.
-    let is_reachable = monitors.iter().any(|monitor| {
-        let screen = Rect::new(*monitor.position(), *monitor.size());
-        (screen.left..screen.right).contains(&(x + 100))
-            && (screen.top..screen.bottom).contains(&(y + 40))
+    let is_reachable = screens.iter().any(|Screen { area, .. }| {
+        (area.left..area.right).contains(&(x + 100)) && (area.top..area.bottom).contains(&(y + 40))
     });
-    if is_reachable || monitors.is_empty() {
+    if is_reachable || screens.is_empty() {
         PhysicalPosition { x, y }
     } else {
         FIRST_POSITION
@@ -347,10 +395,8 @@ pub fn is_visible(app: &AppHandle) -> bool {
 
 pub fn show(app: &AppHandle) {
     let Some(win) = main_window(app) else { return };
-    if let Ok(position) = win.outer_position() {
-        // The monitor may have been unplugged meanwhile.
-        let _ = win.set_position(visible_position(&win, position.x, position.y));
-    }
+    // The monitors may be arranged differently by now.
+    let _ = win.set_position(remembered_position(&crate::settings(app), &screens(&win)));
     let _ = win.unminimize();
     let _ = win.show();
     let _ = win.set_focus();
@@ -396,6 +442,36 @@ mod tests {
     use super::*;
 
     const SCREEN: Rect = Rect { left: 0, top: 0, right: 1920, bottom: 1080 };
+
+    #[test]
+    fn comes_back_to_the_screen_it_was_on() {
+        let screen = |name: &str, left, top, width, height| Screen {
+            name: name.into(),
+            area: Rect { left, top, right: left + width, bottom: top + height },
+            scale: 1.0,
+        };
+        let all_on =
+            [screen("middle", 0, 0, 2560, 1440), screen("upright", 2560, -326, 1080, 1920)];
+        // A larger one takes the place of the one in the middle.
+        let middle_off =
+            [screen("large", 0, 0, 3840, 2160), screen("upright", 3840, -8, 1080, 1920)];
+        let upright_off = &middle_off[..1];
+        let at = |old: Option<&Screen>, (x, y), screens: &[Screen]| {
+            let settings = PublicSettings { x, y, screen: old.cloned(), ..Default::default() };
+            let position = remembered_position(&settings, screens);
+            (position.x, position.y)
+        };
+        let upright = Some(&all_on[1]);
+        assert_eq!(at(upright, (2680, -95), &all_on), (2680, -95));
+        assert_eq!(at(upright, (2680, -95), &middle_off), (3960, 223));
+        // Even if one could see it at the old place.
+        assert_eq!(at(upright, (2680, 300), &middle_off), (3960, 618));
+        assert_eq!(at(upright, (2680, 300), upright_off), (2680, 300));
+        assert_eq!(at(upright, (2680, -95), upright_off), (40, 40));
+        // Settings of v0.3.0
+        assert_eq!(at(None, (2680, -95), &all_on), (2680, -95));
+        assert_eq!(at(None, (2680, -95), &middle_off), (40, 40));
+    }
 
     #[test]
     fn grows_away_from_the_nearer_edge() {
