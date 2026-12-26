@@ -1,6 +1,6 @@
 [package]
 name = "fuel-light"
-version = "0.3.0"
+version = "0.4.0"
 description = "Desktop widget for Claude and Codex usage limits"
 authors = ["lumatic2"]
 edition = "2021"
