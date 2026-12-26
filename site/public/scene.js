@@ -76,10 +76,10 @@ const scene = (() => {
     }));
   }
 
-  function layer() {
+  function layer({ width, height } = size) {
     const made = document.createElement('canvas');
-    made.width = size.width;
-    made.height = size.height;
+    made.width = width;
+    made.height = height;
     const pen = made.getContext('2d');
     return { made, rect: (x, y, width, height, color) => { pen.fillStyle = color; pen.fillRect(x, y, width, height); }, pen };
   }
@@ -95,6 +95,33 @@ const scene = (() => {
         for (let x = start; x < size.width; x += gap) rect(x, top + row, 1, 1, row < 0 ? color : colors.sky[i - 1]);
       }
     });
+    return made;
+  }
+
+  // On a phone the page and the widget stand in front of the station, and the sign was behind
+  // their letters. There it is higher or lower: next to the buttons of the page, or on top of
+  // the widget, whichever is nearer.
+  const hero = document.querySelector('.hero');
+  const lastLine = hero.querySelector('small');
+  const sign = { left: 104, width: 28, height: 17, neck: 24 };
+  function liftOf(width, ground) {
+    if (width > 180) return 0;
+    const usual = ground - 64;
+    const [line, widget] = [lastLine.offsetTop, hero.offsetTop + hero.offsetHeight].map((y) => Math.floor(y / dot) - sign.height - 2);
+    if (usual <= line) return 0;
+    return usual - (usual - line < widget - usual ? line : widget);
+  }
+  function withLift(station, lift) {
+    if (!station || !lift) return station;
+    const top = Math.max(0, lift);
+    const { made, pen } = layer({ width: station.width, height: station.height + top });
+    const { left, width, neck } = sign;
+    pen.drawImage(station, 0, top);
+    pen.clearRect(left, 0, width, top + neck);
+    if (lift > 0) pen.drawImage(station, left, neck, width, 1, left, neck, width, lift);
+    // The pole that is now above the sign.
+    else pen.clearRect(left + 13, neck, 7, -lift);
+    pen.drawImage(station, left, 0, width, neck, left, top - lift, width, neck);
     return made;
   }
 
@@ -116,7 +143,8 @@ const scene = (() => {
     }
     const tint = (sprite, x, y, color) => {
       if (!sprite) return;
-      const { made: tinted, pen: brush } = layer();
+      // As large as the picture: on a narrow phone the station is wider than the page.
+      const { made: tinted, pen: brush } = layer(sprite);
       brush.drawImage(sprite, 0, 0);
       if (color) {
         brush.globalCompositeOperation = 'source-in';
@@ -141,7 +169,7 @@ const scene = (() => {
     for (let x = size.width % 22; x < size.width; x += 22) rect(x, size.ground + 7, 11, 1, colors.line);
     rect(0, size.ground + 14, size.width, size.height, colors.bush);
     for (let x = 0; x < size.width; x += 1) if (next() < .16) rect(x, size.ground + 13, 1 + Math.round(next()), 1, colors.bush);
-    tint(sprites.station, size.station, size.ground - 64);
+    tint(withLift(sprites.station, size.lift), size.station, size.ground - 64 - Math.max(0, size.lift));
     // The light of the lamps on the road.
     for (const [row, inset, color] of [[1, 2, '#fdbc4d'], [2, 7, '#f59832'], [3, 15, '#db7b35'], [4, 28, '#b05a34']]) {
       for (let x = inset; x < 80 - inset; x += 1) if (next() < 1.05 - row * .14) rect(size.station + x, size.ground + row, 1, 1, color);
@@ -191,7 +219,7 @@ const scene = (() => {
     [purple, yellow].forEach(([left, light, full], i) => {
       const length = Math.round(17 * Math.min(1, state.bars[i]));
       if (!length) return;
-      const top = size.ground - 64 + 5 + i * 5;
+      const top = size.ground - 64 - size.lift + 5 + i * 5;
       rect(size.station + left, top, length, 1, light);
       rect(size.station + left, top + 1, length, 2, full);
     });
@@ -211,7 +239,7 @@ const scene = (() => {
     const { clientWidth, clientHeight } = canvas.parentElement;
     const [width, height] = [Math.ceil(clientWidth / dot), Math.ceil(clientHeight / dot)];
     const ground = height - Math.round(44 / dot) - 18;
-    size = { width, height, ground, horizon: ground - 42, station: width - (width > 180 ? 134 : 130) };
+    size = { width, height, ground, horizon: ground - 42, station: width - (width > 180 ? 134 : 130), lift: liftOf(width, ground) };
     canvas.width = width;
     canvas.height = height;
     canvas.style.width = `${width * dot}px`;
@@ -228,6 +256,8 @@ const scene = (() => {
   }
   measure();
   addEventListener('resize', measure);
+  // The lines above the widget are as high as their letters.
+  document.fonts.ready.then(measure);
   if (!isStill) {
     let isSeen = true;
     new IntersectionObserver(([entry]) => { isSeen = entry.isIntersecting; }).observe(canvas);

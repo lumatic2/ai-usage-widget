@@ -301,7 +301,8 @@ footer img { image-rendering: auto; }
   }
   .top { min-height: 68px; }
   /* The first screen ends with the widget. */
-  .hero { min-height: calc(100vh - 68px - var(--widget-height, 480px) - 44px); padding: 16px 0 28px; }
+  /* Below the last line there is room for the sign of the station. */
+  .hero { min-height: calc(100vh - 68px - var(--widget-height, 480px) - 44px); padding: 16px 0 60px; }
   .story::after { content: none; }
   .hero h1 { width: auto; max-width: none; }
   .hero p { margin: 20px 0; }
@@ -326,6 +327,12 @@ footer img { image-rendering: auto; }
 
 @media (max-width: 559px) {
   .pinned iframe { margin-inline: auto; }
+}
+
+/* The name and the links on one line. */
+@media (max-width: 379px) {
+  .name { gap: 8px; white-space: nowrap; }
+  .top nav { gap: 4px 16px; }
 }
 
 /* Too low for a widget that stays. */
