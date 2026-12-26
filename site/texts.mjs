@@ -3,7 +3,7 @@ const github = 'https://github.com/lumatic2/fuel-light';
 
 export const texts = {
   en: {
-    title: '{name}: Claude Code and Codex limits on your Windows desktop',
+    title: '{name} | Claude Code and Codex limits on your Windows desktop',
     description: 'A small, free Windows widget that stays on top and shows how much of your Claude Code and Codex limits you have used, and when they reset.',
     h1: 'Your Claude and Codex limits, always in sight',
     lede: 'A small widget that floats above your work on Windows. It shows how much of your 5‑hour and weekly limits you have used, and when they reset.',
@@ -36,7 +36,7 @@ export const texts = {
     license: 'MIT license'
   },
   ko: {
-    title: '{name}: Claude Code와 Codex 한도를 보여 주는 Windows 위젯',
+    title: '{name} | Claude Code와 Codex 한도를 보여 주는 Windows 위젯',
     description: 'Claude Code와 Codex 한도를 얼마나 썼고 언제 리셋되는지 늘 화면 위에 보여 주는 작은 무료 Windows 위젯입니다.',
     h1: 'Claude와 Codex 한도가 늘 보입니다',
     lede: '작업하는 화면 위에 떠 있는 작은 Windows 위젯입니다. 5시간 한도와 주간 한도를 얼마나 썼는지, 언제 리셋되는지 바로 볼 수 있습니다.',
