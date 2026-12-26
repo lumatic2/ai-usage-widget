@@ -29,7 +29,7 @@ export const texts = {
     notesTitle: 'Before you install',
     notes: [
       ['Windows may warn you', `The installer isn’t code-signed, so Windows may say “Windows protected your PC”. Choose <b>More info</b>, then <b>Run anyway</b>. <a href="${github}#from-the-command-line">GitHub can confirm</a> that the file was built from the public source code.`],
-      ['It only asks for your limits', 'It uses the logins that Claude Code and Codex keep on your PC. Each one goes only to the company it belongs to, to ask for your limits. We have no server and collect nothing.'],
+      ['It uses your logins only to ask for your limits', 'They are the ones that Claude Code and Codex keep on your PC. Each one goes only to the company it belongs to. We have no server and collect nothing.'],
       ['It isn’t affiliated with Anthropic or OpenAI', 'Askewly makes it.']
     ],
     versions: 'All versions',
