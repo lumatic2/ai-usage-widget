@@ -97,9 +97,14 @@
           <span data-text="settings.startup"></span>
           <input class="switch" type="checkbox" data-setting="openOnStartup" />
         </label>
+        <label class="row">
+          <span data-text="settings.updates"></span>
+          <input class="switch" type="checkbox" data-setting="checkUpdates" />
+        </label>
       </section>
       <footer>
         <span id="version"></span>
+        <button class="update" id="update" type="button" hidden></button>
         <button id="quit" type="button" data-text="settings.quit"></button>
       </footer>
     </main>

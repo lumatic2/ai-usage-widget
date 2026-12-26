@@ -20,6 +20,9 @@ const TEXTS = {
     age: (age) => `${age} ago`,
     'pc.waiting': (n, longest) => `${n} waiting for memory · ${longest}`,
     'pc.gpu': (temperature, load) => `Temperature ${temperature}, load ${load}`,
+    'update.available': (version) => `New version ${version} – click to update now`,
+    'update.loading': (version, percent) => `Getting ${version}: ${percent}%`,
+    'update.failed': (version) => `Couldn’t get ${version} – click to try again`,
 
     'firstRun.title': 'Fuel Light — first run',
     'firstRun.lede': 'This widget uses the logins on this PC to ask for your Claude and Codex limits.',
@@ -28,7 +31,7 @@ const TEXTS = {
     'firstRun.itemClaude': '<code>~/.claude/.credentials.json</code>, <code>~/.claude.json</code> (Claude Code login and account)',
     'firstRun.itemOrca': 'if Orca is installed: which account it has selected, and that account\'s login',
     'firstRun.itemPc': 'CPU, memory and GPU use of the running programs',
-    'firstRun.detailPromise': 'Each login goes only to the company it belongs to, to ask for your limits. The widget keeps no copy of them. It renews an expired Codex login in place.',
+    'firstRun.detailPromise': 'Each login goes only to the company it belongs to, to ask for your limits. The widget keeps no copy of them. It renews an expired Codex login in place. At its start and once a day it asks GitHub for a new version.',
     'firstRun.quit': 'Quit',
     'firstRun.continue': 'Continue',
     'firstRun.panelsTitle': 'Which panels?',
@@ -64,6 +67,9 @@ const TEXTS = {
     'settings.sourceAuto': 'Auto (selected in Orca)',
     'settings.sourceCli': 'Claude Code login',
     'settings.startup': 'Start with Windows',
+    'settings.updates': 'Look for new versions once a day',
+    'settings.update': (version) => `Update to ${version}`,
+    'settings.updateAgain': (version) => `Try ${version} again`,
     'settings.quit': 'Quit widget'
   },
   ko: {
@@ -85,6 +91,9 @@ const TEXTS = {
     age: (age) => `${age} 전`,
     'pc.waiting': (n, longest) => `메모리 기다리는 작업 ${n}개 · ${longest}`,
     'pc.gpu': (temperature, load) => `온도 ${temperature}, 사용률 ${load}`,
+    'update.available': (version) => `새 버전 ${version} – 누르면 바로 업데이트합니다`,
+    'update.loading': (version, percent) => `${version} 받는 중 ${percent}%`,
+    'update.failed': (version) => `새 버전 ${version} 받기 실패 – 누르면 다시 시도합니다`,
 
     'firstRun.title': 'Fuel Light — 첫 실행',
     'firstRun.lede': '이 위젯은 PC에 있는 로그인으로 Claude와 Codex 한도를 물어봅니다.',
@@ -93,7 +102,7 @@ const TEXTS = {
     'firstRun.itemClaude': '<code>~/.claude/.credentials.json</code>, <code>~/.claude.json</code> (Claude Code 로그인과 계정)',
     'firstRun.itemOrca': 'Orca가 설치돼 있으면 선택된 계정과 그 계정의 로그인',
     'firstRun.itemPc': '실행 중인 프로그램의 CPU, 메모리, GPU 사용량',
-    'firstRun.detailPromise': '각 로그인은 그것을 발급한 회사에 한도를 물을 때만 보냅니다. 위젯이 따로 저장하지도 않습니다. 만료된 Codex 로그인은 원래 파일에서 갱신합니다.',
+    'firstRun.detailPromise': '각 로그인은 그것을 발급한 회사에 한도를 물을 때만 보냅니다. 위젯이 따로 저장하지도 않습니다. 만료된 Codex 로그인은 원래 파일에서 갱신합니다. 켜질 때와 하루에 한 번 GitHub에 새 버전이 있는지 확인합니다.',
     'firstRun.quit': '끄기',
     'firstRun.continue': '계속',
     'firstRun.panelsTitle': '어떤 패널을 보여드릴까요?',
@@ -129,6 +138,9 @@ const TEXTS = {
     'settings.sourceAuto': '자동 (Orca에서 고른 계정)',
     'settings.sourceCli': 'Claude Code 로그인',
     'settings.startup': 'Windows와 함께 시작',
+    'settings.updates': '하루 한 번 새 버전 확인',
+    'settings.update': (version) => `새 버전 ${version} 받기`,
+    'settings.updateAgain': (version) => `새 버전 ${version} 다시 받기`,
     'settings.quit': '위젯 끄기'
   }
 };

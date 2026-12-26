@@ -275,6 +275,14 @@ pub fn create_tray(app: &AppHandle) -> tauri::Result<()> {
     tray.build(app).map(|_| ())
 }
 
+/// Windows leaves the icon of a program that ends by itself in the taskbar until the mouse
+/// gets there.
+pub fn show_tray_icon(app: &AppHandle, show: bool) {
+    if let Some(tray) = app.tray_by_id(TRAY) {
+        let _ = tray.set_visible(show);
+    }
+}
+
 /// For the tray icon and a right click on the widget. Its words depend on the
 /// language and on whether the widget is visible.
 fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {

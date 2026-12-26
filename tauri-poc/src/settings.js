@@ -29,6 +29,22 @@ function render() {
   // One panel has to stay.
   const panels = all('.panel input');
   for (const input of panels) input.disabled = input.checked && panels.filter((panel) => panel.checked).length === 1;
+  renderUpdate();
+}
+
+// A new version, while there is one: { version, percent, hasFailed }.
+let update;
+function renderUpdate() {
+  const button = byId('update');
+  button.hidden = !update;
+  if (!update) return;
+  const { version, percent, hasFailed } = update;
+  button.textContent = percent !== null ? t('update.loading', version, percent) : t(hasFailed ? 'settings.updateAgain' : 'settings.update', version);
+}
+
+function receiveUpdate(state) {
+  update = state;
+  renderUpdate();
 }
 
 function receive(next) {
@@ -68,6 +84,7 @@ document.addEventListener('keydown', ({ key }) => {
 });
 document.addEventListener('contextmenu', (event) => event.preventDefault());
 byId('quit').addEventListener('click', () => invoke('quit'));
+byId('update').addEventListener('click', () => invoke('install_update'));
 
 (async () => {
   const [first, pc, orca, version] = await Promise.all([invoke('get_settings'), invoke('get_pc'), invoke('has_orca'), invoke('plugin:app|version')]);
@@ -76,6 +93,8 @@ byId('quit').addEventListener('click', () => invoke('quit'));
   byId('version').textContent = `v${version}`;
   render();
   window.__TAURI__.event.listen('settings', ({ payload }) => receive(payload));
+  window.__TAURI__.event.listen('update', ({ payload }) => receiveUpdate(payload));
+  receiveUpdate(await invoke('get_update'));
   // The window appears once it knows its height.
   new ResizeObserver(() => {
     invoke('fit_height', { height: Math.ceil(byId('content').getBoundingClientRect().height * devicePixelRatio) });

@@ -21,6 +21,8 @@ It sends each login, with the id of its account, only to the company that the lo
 - Codex: OpenAI (`chatgpt.com`, and `auth.openai.com` to renew an expired login)
 - Gemini: Google (`cloudcode-pa.googleapis.com`)
 
+When it starts, and once a day from then on, it asks GitHub (`github.com`) for the newest version of the widget. If you click to get that version, it comes from there, too. This sends no login and nothing about you or your usage. Like every website, GitHub sees your IP address. You can switch the question off in the settings.
+
 It sends nothing else, and nothing to anybody else.
 
 ## What it keeps
@@ -31,8 +33,9 @@ Only on your PC:
 - the last percentages of each Claude account, with the account's id (or its e-mail address, if it has no id): `claude-usage.json` in the same folder. After three hours a reading is no longer used, and the next one deletes it
 - a renewed Codex login, in the file that it came from. There is no other copy of a login
 - the working files of the browser engine that draws the widget: `%LOCALAPPDATA%\com.lumatic2.ai-usage-widget`
+- the installer of an update, in Windows' folder for temporary files (`%TEMP%`)
 
-The uninstaller offers to delete both folders. After an uninstall without a window, delete them yourself.
+The uninstaller offers to delete both folders of the widget. After an uninstall without a window, delete them yourself.
 
 ## Questions and changes
 

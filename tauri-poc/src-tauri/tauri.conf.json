@@ -53,5 +53,12 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ]
+  },
+  "plugins": {
+    "updater": {
+      "endpoints": ["https://github.com/lumatic2/fuel-light/releases/latest/download/latest.json"],
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDYzOTU2MTA4RkUwQzUzRTIKUldUaVV3eitDR0dWWTlvWGp0Umlud1paSG92cWQyZGhIY2IvWDJZQkwvSlJpcWpTb2wxenJwbnUK",
+      "requireSignedVersion": true
+    }
   }
 }

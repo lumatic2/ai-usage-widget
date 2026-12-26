@@ -80,6 +80,7 @@ let chosen = {
   displayMode: 'used',
   uiScale: 1,
   claudeSource: 'auto',
+  checkUpdates: true,
   alwaysOnTop: true,
   openOnStartup: true
 };
@@ -145,6 +146,7 @@ const app = {
   get_initial_state: () => limitsAt(now),
   get_pc: () => pc,
   has_orca: () => false,
+  get_update: () => null,
   update_settings({ partial }) {
     chosen = { ...settingsNow(), ...partial };
     isTouched = true;

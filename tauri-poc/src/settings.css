@@ -189,7 +189,20 @@ button:hover {
 footer {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  gap: 8px;
   padding-top: 14px;
   color: var(--text-dim);
+}
+
+#version {
+  margin-right: auto;
+}
+
+.update {
+  background: #2f9e58;
+  border-color: #2f9e58;
+}
+
+.update:hover {
+  background: #38b566;
 }

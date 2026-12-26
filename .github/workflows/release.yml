@@ -29,7 +29,10 @@ jobs:
           cache-dependency-path: tauri-poc/package-lock.json
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
+        # Fixed, like the other action from outside of GitHub: this job has the key for updates
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
+        with:
+          toolchain: stable
 
       - name: Cache cargo registry + git
         uses: actions/cache@v6
@@ -52,11 +55,15 @@ jobs:
         run: npm ci
 
       - name: Tauri build
-        uses: tauri-apps/tauri-action@v1
+        uses: tauri-apps/tauri-action@2bdb93444bec41549fade7826d20ae1631b599eb # v1.0.1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Without this signature no widget installs the new version. The key has no password
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
         with:
           projectPath: tauri-poc
+          args: --config src-tauri/tauri.release.conf.json
           tagName: ${{ github.ref_name }}
           releaseName: "Fuel Light ${{ github.ref_name }}"
           releaseBody: |
@@ -65,9 +72,14 @@ jobs:
             - `Fuel-Light-x64-setup.exe`: installer for your user account (recommended)
             - `Fuel-Light-x64.msi`: MSI package, for all users
 
-            The build is not signed, so SmartScreen may warn at the first start: **More info** → **Run anyway**.
+            From v0.4.0 on, the widget tells you about new versions and installs them with one click.
+
+            The installers have no code signature, so SmartScreen may warn at the first start: **More info** → **Run anyway**.
           # The same in every version, so that links to the latest one keep working
           releaseAssetNamePattern: "Fuel-Light-[arch][setup][ext]"
+          # latest.json, which the widgets read, has the signatures in it
+          updaterJsonPreferNsis: true
+          uploadUpdaterSignatures: false
           releaseDraft: true
           prerelease: false
 

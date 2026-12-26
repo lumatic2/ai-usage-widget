@@ -5,6 +5,7 @@ mod gemini;
 mod meter;
 mod orca;
 mod pc;
+mod update;
 mod widget_core;
 mod window;
 
@@ -188,6 +189,9 @@ struct PublicSettings {
     /// login).
     #[serde(default = "default_claude_source")]
     claude_source: String,
+    /// See [`update`].
+    #[serde(default = "default_check_updates")]
+    check_updates: bool,
     #[serde(default)]
     consent_accepted: bool,
     #[serde(default = "default_language")]
@@ -200,6 +204,10 @@ fn default_language() -> String {
 
 fn default_claude_source() -> String {
     "auto".into()
+}
+
+fn default_check_updates() -> bool {
+    true
 }
 
 fn default_show_gemini() -> bool {
@@ -239,6 +247,7 @@ impl Default for PublicSettings {
             width: None,
             height: None,
             claude_source: default_claude_source(),
+            check_updates: true,
             consent_accepted: false,
             language: default_language(),
         }
@@ -262,6 +271,7 @@ struct AppState {
     pc: tokio::sync::watch::Sender<Option<pc::Load>>,
     /// Asks for the PC's load at once.
     pc_wanted: mpsc::Sender<()>,
+    updates: update::Updates,
 }
 
 impl AppState {
@@ -765,6 +775,7 @@ fn merge_partial(current: &PublicSettings, partial: &serde_json::Value) -> Publi
         if let Some(v) = o.get("alwaysOnTop").and_then(|x| x.as_bool()) { next.always_on_top = v; }
         if let Some(v) = o.get("language").and_then(|x| x.as_str()) { next.language = v.to_string(); }
         if let Some(v) = o.get("claudeSource").and_then(|x| x.as_str()) { next.claude_source = v.to_string(); }
+        if let Some(v) = o.get("checkUpdates").and_then(|x| x.as_bool()) { next.check_updates = v; }
     }
     sanitize(next)
 }
@@ -859,6 +870,9 @@ async fn update_settings(
     if next.show_pc && !previous.show_pc {
         let _ = state.pc_wanted.send(());
     }
+    if next.check_updates != previous.check_updates {
+        update::settings_changed(&app);
+    }
     if needs_reading(&previous, &next) {
         refresh_in_background(&app, false);
     }
@@ -887,6 +901,7 @@ async fn accept_consent(
     sync_autostart(&app, snapshot.open_on_startup);
     window::fit_width(&app, &previous, &snapshot);
     let _ = state.pc_wanted.send(());
+    update::settings_changed(&app);
     refresh_in_background(&app, false);
     Ok(publish_settings(&app, snapshot))
 }
@@ -918,6 +933,8 @@ fn flush_settings(state: &AppState) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let mut context = tauri::generate_context!();
+    update::choose_install_mode(context.config_mut());
     tauri::Builder::default()
         // Must be the first plugin. A second copy (e.g. shortcut + autostart)
         // just surfaces the running one.
@@ -930,6 +947,7 @@ pub fn run() {
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             None,
         ))
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let settings_path = app
                 .path()
@@ -958,6 +976,7 @@ pub fn run() {
                 refresh_lock: tokio::sync::Mutex::new(()),
                 pc: tokio::sync::watch::Sender::new(None),
                 pc_wanted,
+                updates: update::Updates::default(),
             });
             window::create_tray(app.handle())?;
             forget_claude_ai(app.handle().clone());
@@ -977,6 +996,7 @@ pub fn run() {
             });
 
             follow_pc(app.handle().clone(), wanted);
+            update::follow(app.handle().clone());
 
             // Follow account switches in Orca, `claude` and `codex` right away
             // instead of at the next interval.
@@ -1036,13 +1056,15 @@ pub fn run() {
             get_settings,
             update_settings,
             accept_consent,
+            update::get_update,
+            update::install_update,
             window::fit_height,
             window::open_settings,
             window::show_menu,
             window::hide_widget,
             window::quit,
         ])
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("error while running tauri application");
 }
 

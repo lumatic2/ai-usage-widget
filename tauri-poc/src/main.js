@@ -9,6 +9,8 @@ let settings;
 let limits;
 let limitsSince = 0;
 let pc;
+// A new version, while there is one: { version, percent, hasFailed }.
+let update;
 
 // ---- small helpers
 
@@ -249,6 +251,20 @@ function renderPc() {
   }
 }
 
+// ---- a new version
+
+function renderUpdate() {
+  const button = byId('updateButton');
+  button.hidden = !update;
+  if (!update) return;
+  const { version, percent, hasFailed } = update;
+  button.title = percent !== null ? t('update.loading', version, percent) : t(hasFailed ? 'update.failed' : 'update.available', version);
+  button.classList.toggle('is-loading', percent !== null);
+  button.style.setProperty('--loaded', `${percent ?? 0}%`);
+}
+
+byId('updateButton').addEventListener('click', () => invoke('install_update'));
+
 // ---- settings
 
 function applySettings(next) {
@@ -258,6 +274,7 @@ function applySettings(next) {
   setTextSize();
   renderLimits();
   renderPc();
+  renderUpdate();
 }
 
 // Below 12 screen pixels the strokes of the small font run together.
@@ -330,6 +347,11 @@ for (const button of document.querySelectorAll('[data-panels]')) {
 
 // ---- start
 
+function receiveUpdate(state) {
+  update = state;
+  renderUpdate();
+}
+
 function receiveLimits(state) {
   limits = state;
   limitsSince = Date.now();
@@ -353,6 +375,8 @@ function receivePc(state) {
   listen('widget-state', receiveLimits);
   listen('refreshing', () => document.body.classList.add('is-refreshing'));
   listen('pc', receivePc);
+  listen('update', receiveUpdate);
+  invoke('get_update').then(receiveUpdate);
   // Also when the widget is moved to a screen with another scale.
   window.addEventListener('resize', () => {
     setTextSize();

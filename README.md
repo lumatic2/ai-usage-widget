@@ -2,7 +2,7 @@
 
 A small Windows widget that shows how much of your **Claude Code** and **Codex** limits is used, side by side. Try it in the browser: [widget.askewly.com](https://widget.askewly.com)
 
-A small transparent Tauri window that stays on top — draggable, always visible, ~16MB exe.
+A small transparent Tauri window that stays on top — draggable, always visible, ~17MB exe.
 
 Shows for each AI tool:
 
@@ -27,6 +27,7 @@ I run Claude Code and Codex side by side every day, and the answer to "do I have
 - Frameless transparent window, always on top. Drag it anywhere to move it, or its left or right edge to resize it; it is always as high as its content
 - Right click, or its icon at the end of the taskbar (Windows may put it behind `^`): hide or show it, refresh, settings, quit
 - Starts with Windows, unless you switch that off in the settings
+- Looks for a new version once a day. If there is one, a green arrow appears beside the gear, and a click on it updates the widget
 - English and Korean
 - Follows account switches within seconds, including accounts managed by [Orca](#orca-accounts)
 - Keeps the last reading (up to 3 h) and says how old it is — a network blip or a rate limit doesn't blank the widget
@@ -108,6 +109,7 @@ They are stored at `%APPDATA%\com.lumatic2.ai-usage-widget\settings.json`. The f
 | `displayMode` | `used` (current %) or `left` (default: `used`) |
 | `refreshIntervalMs` | Refresh interval in ms (10s–10min, clamped). Claude's limits are read [less often](#how-it-works) |
 | `openOnStartup` | Start with Windows (default: `true`). It writes a Run-key entry, but not before you agree to the question of the first start |
+| `checkUpdates` | Look for a new version at the start and once a day (default: `true`) |
 | `alwaysOnTop` | Stay on top of other windows |
 | `showClaude` / `showCodex` / `showGemini` | Show/hide each panel |
 | `showPc` | Show the [PC strip](#pc-strip) (default: `true`) |
@@ -168,6 +170,7 @@ A program of yours can measure instead, for example if it knows the project that
 - This repository does **not** contain your tokens or auth files
 - The app reads the login files of Claude Code, Codex and, if you switch it on, Gemini at runtime. It sends each login only to the company it belongs to, and keeps no copy
 - The only credential it writes is a renewed Codex login, back to the file it came from
+- An update comes from the [releases](https://github.com/lumatic2/fuel-light/releases) of this repository, and only when you click for it. The widget installs it only if it is signed with the key of this project
 - No analytics, no account of its own, no server of ours. [Privacy](PRIVACY.md) lists everything it reads, sends and keeps
 - TLS uses `rustls` with the Windows native trust store (compatible with corporate CAs)
 - Anyone with local machine access can read the same auth files — same trust boundary as Claude Code / Codex CLI themselves
@@ -185,6 +188,7 @@ tauri-poc/
 └── src-tauri/
     ├── Cargo.toml
     ├── tauri.conf.json
+    ├── tauri.release.conf.json # for releases only: signs the installers, for the updates
     ├── installer.nsh       # what the installer does besides Tauri's own steps
     ├── capabilities/
     └── src/
@@ -195,7 +199,8 @@ tauri-poc/
         ├── claude_cache.rs # last Claude readings, pauses after a 429
         ├── orca.rs         # account selected in Orca, and its Claude reading
         ├── pc.rs           # how busy the PC is: from the file of another program, or measured
-        └── meter.rs        # measures it
+        ├── meter.rs        # measures it
+        └── update.rs       # looks for new versions and installs them
 ```
 
 ## License
