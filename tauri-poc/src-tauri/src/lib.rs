@@ -261,7 +261,7 @@ impl Default for PublicSettings {
 struct AppState {
     settings: Mutex<PublicSettings>,
     settings_path: PathBuf,
-    /// Window moves only mark this; the watcher writes the file.
+    /// The start and window moves only mark this; the watcher writes the file.
     settings_dirty: AtomicBool,
     last_codex_good: Mutex<Option<Cached<codex::CodexUsage>>>,
     claude_cache: Mutex<ClaudeCache>,
@@ -964,7 +964,7 @@ pub fn run() {
             }
             let claude_cache = ClaudeCache::load(settings_path.with_file_name("claude-usage.json"));
 
-            window::restore(app.handle(), &loaded);
+            window::restore(app.handle(), &mut loaded);
             // Nothing is registered for someone who hasn't agreed to the widget.
             sync_autostart(app.handle(), loaded.consent_accepted && loaded.open_on_startup);
 
@@ -972,7 +972,7 @@ pub fn run() {
             app.manage(AppState {
                 settings: Mutex::new(loaded),
                 settings_path,
-                settings_dirty: AtomicBool::new(false),
+                settings_dirty: AtomicBool::new(true),
                 last_codex_good: Mutex::new(None),
                 claude_cache: Mutex::new(claude_cache),
                 orca: Mutex::new(orca::Selection::default()),
@@ -1040,7 +1040,7 @@ pub fn run() {
                 WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
                     let Some(state) = window.app_handle().try_state::<AppState>() else { return };
                     let Ok(mut settings) = state.settings.lock() else { return };
-                    if window::remember(window, &mut settings).is_ok() {
+                    if window::remember(window.app_handle(), &mut settings).is_ok() {
                         state.settings_dirty.store(true, Ordering::Relaxed);
                     }
                 }

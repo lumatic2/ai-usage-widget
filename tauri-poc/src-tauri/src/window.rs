@@ -8,7 +8,7 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::window::Color;
 use tauri::{
     AppHandle, LogicalUnit, Manager, Monitor, PhysicalPosition, PhysicalSize, Theme, WebviewUrl,
-    WebviewWindow, WebviewWindowBuilder, Window, WindowSizeConstraints, Wry,
+    WebviewWindow, WebviewWindowBuilder, WindowSizeConstraints, Wry,
 };
 use tauri_plugin_notification::NotificationExt;
 
@@ -101,19 +101,20 @@ fn set_size(
 }
 
 /// Note where the widget is and how large, for its next start.
-pub fn remember(window: &Window, settings: &mut PublicSettings) -> tauri::Result<()> {
-    let (position, size) = (window.outer_position()?, window.inner_size()?);
+pub fn remember(app: &AppHandle, settings: &mut PublicSettings) -> tauri::Result<()> {
+    let Some(win) = main_window(app) else { return Ok(()) };
+    let (position, size) = (win.outer_position()?, win.inner_size()?);
     // Windows parks minimized windows at -32000.
     if position.x > -32000 && size.width > 0 && size.height > 0 {
         (settings.x, settings.y) = (position.x, position.y);
         (settings.width, settings.height) = (Some(size.width), Some(size.height));
-        settings.screen = window.current_monitor()?.as_ref().and_then(Screen::new);
+        settings.screen = win.current_monitor()?.as_ref().and_then(Screen::new);
     }
     Ok(())
 }
 
 /// Put the widget where it was, as large as it was.
-pub fn restore(app: &AppHandle, settings: &PublicSettings) {
+pub fn restore(app: &AppHandle, settings: &mut PublicSettings) {
     let Some(win) = main_window(app) else { return };
     let _ = win.set_position(remembered_position(settings, &screens(&win)));
     let rescale = match (&settings.screen, win.scale_factor()) {
@@ -123,6 +124,7 @@ pub fn restore(app: &AppHandle, settings: &PublicSettings) {
     let size = |physical: u32| (f64::from(physical) * rescale).round() as u32;
     let height = settings.height.map_or(FIRST_HEIGHT, size);
     let _ = set_size(&win, settings, settings.width.map(size), height);
+    let _ = remember(app, settings);
     let _ = win.set_always_on_top(settings.always_on_top);
     // It opens without taking the keyboard from other programs. Only the question of
     // the first start needs it.
